@@ -412,7 +412,7 @@ def assistant_history(sid: str, p: Principal = Depends(ANY_USER)) -> list[dict[s
 # ---------------------------------------------------------------------------------------------- reports
 class ReportIn(BaseModel):
     run_id: str
-    format: str = Field("docx", pattern="^(docx|html)$")
+    format: str = Field("docx", pattern="^(docx|html|pdf)$")
 
 
 def _pack(s: Session, p: Principal, run_id: str, fmt: str) -> Response:
@@ -425,6 +425,13 @@ def _pack(s: Session, p: Principal, run_id: str, fmt: str) -> Response:
     audit.record(s, p.username, "report.generated", "run", run_id, {"format": fmt})
     if fmt == "html":
         return HTMLResponse(reports.decision_pack_html(data, rd, p.username))
+    if fmt == "pdf":
+        try:
+            pdf = reports.decision_pack_pdf(data, rd, p.username)
+        except RuntimeError as e:
+            raise ProblemError(501, "PDF unavailable", str(e)) from e
+        return Response(pdf, media_type="application/pdf",
+                        headers={"Content-Disposition": f'attachment; filename="QARAR-decision-pack-{run_id}.pdf"'})
     return Response(reports.decision_pack_docx(data, rd, p.username),
                     media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                     headers={"Content-Disposition": f'attachment; filename="QARAR-decision-pack-{run_id}.docx"'})
@@ -437,8 +444,8 @@ def generate_report(body: ReportIn, p: Principal = Depends(ANY_USER), s: Session
 
 @router.get("/reports/{run_id}/decision-pack.{fmt}")
 def get_report(run_id: str, fmt: str, p: Principal = Depends(ANY_USER), s: Session = Depends(get_session)) -> Response:
-    if fmt not in ("docx", "html"):
-        raise unprocessable("format must be docx or html")
+    if fmt not in ("docx", "html", "pdf"):
+        raise unprocessable("format must be docx, html or pdf")
     return _pack(s, p, run_id, fmt)
 
 

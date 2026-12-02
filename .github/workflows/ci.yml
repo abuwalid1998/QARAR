@@ -4,17 +4,28 @@ on:
   push:
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   backend:
     runs-on: ubuntu-latest
     defaults: { run: { working-directory: backend } }
     steps:
       - uses: actions/checkout@v4
+      - name: System libraries for PDF rendering (Pango, HarfBuzz)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0
       - uses: actions/setup-python@v5
         with: { python-version: "3.12", cache: pip, cache-dependency-path: backend/pyproject.toml }
       - run: pip install -e ".[dev]"
       - name: Unit, golden-solution, invariant, sanity and integration tests (NFR-T-15 coverage gate)
         run: pytest --cov=qarar --cov-report=term --cov-fail-under=80
+      - name: Python SBOM (CycloneDX)
+        run: |
+          pip install cyclonedx-bom
+          cyclonedx-py environment -o sbom-python.cdx.json
+      - uses: actions/upload-artifact@v4
+        with: { name: sbom-python, path: backend/sbom-python.cdx.json }
 
   frontend:
     runs-on: ubuntu-latest
@@ -25,6 +36,24 @@ jobs:
         with: { node-version: "22", cache: npm, cache-dependency-path: frontend/package-lock.json }
       - run: npm ci
       - run: npm run build
+      - name: npm SBOM (CycloneDX)
+        run: npx --yes @cyclonedx/cyclonedx-npm@1.19.3 --omit dev --output-file sbom-web.cdx.json
+      - uses: actions/upload-artifact@v4
+        with: { name: sbom-web, path: frontend/sbom-web.cdx.json }
+
+  helm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+        with: { version: v3.16.2 }
+      - run: helm lint deploy/helm/qarar
+      - name: Render with defaults and with a bank-edition override
+        run: |
+          helm template qarar deploy/helm/qarar > /tmp/default.yaml
+          helm template qarar deploy/helm/qarar --set edition=bank --set scheduler.enabled=false --set networkPolicy.smtpCidr=10.40.0.0/24 > /tmp/bank.yaml
+          grep -q "kind: NetworkPolicy" /tmp/default.yaml
+          ! grep -q "qarar-scheduler" /tmp/bank.yaml
 
   image:
     runs-on: ubuntu-latest
@@ -32,3 +61,26 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: docker build -t qarar:ci .
+      - name: Smoke test the image (PDF rendering with bundled Arabic font)
+        run: |
+          docker run -d --name q -p 8000:8000 -e QARAR_SCHEDULER=off qarar:ci
+          for i in $(seq 1 60); do curl -sf localhost:8000/health && break; sleep 2; done
+          curl -sf localhost:8000/api/v1/meta > /dev/null
+          docker logs q | tail -20
+      - name: Vulnerability scan (Trivy) - fail on fixable critical findings
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: qarar:ci
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+          format: table
+      - name: Image SBOM (CycloneDX, Trivy)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: qarar:ci
+          scan-type: image
+          format: cyclonedx
+          output: sbom-image.cdx.json
+      - uses: actions/upload-artifact@v4
+        with: { name: sbom-image, path: sbom-image.cdx.json }

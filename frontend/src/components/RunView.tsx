@@ -81,6 +81,7 @@ export function RunView({ run, onChange }: { run: RunResults; onChange?: () => v
               <button className="btn seal" onClick={submit} disabled={busy}>{t("run.submit")}</button>
             )}
             {run.recommendation_status && run.recommendation_status !== "draft" && <Tag status={run.recommendation_status} />}
+            <button className="btn quiet small" onClick={() => download(`/reports/${run.run_id}/decision-pack.pdf`, `QARAR-${run.run_id}.pdf`).catch(setErr)}>{t("run.pack_pdf")}</button>
             <button className="btn quiet small" onClick={() => download(`/reports/${run.run_id}/decision-pack.docx`, `QARAR-${run.run_id}.docx`).catch(setErr)}>{t("run.pack")}</button>
             <button className="btn quiet small" onClick={() => download(`/runs/${run.run_id}/export.xlsx`, `${run.run_id}.xlsx`).catch(setErr)}>{t("run.export_xlsx")}</button>
             <button className="btn quiet small" onClick={() => download(`/runs/${run.run_id}/export.csv`, `${run.run_id}.csv`).catch(setErr)}>{t("run.export_csv")}</button>

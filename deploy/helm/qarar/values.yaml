@@ -1,0 +1,73 @@
+# Default values for QARAR. Production installs override these through GitOps (Argo CD) in the client's cluster.
+image:
+  repository: harbor.internal/qarar/qarar   # client registry; air-gapped bundles are loaded here
+  tag: ""                                    # defaults to .Chart.AppVersion
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+edition: regulator            # regulator | bank
+api:
+  replicas: 2
+  resources:
+    requests: { cpu: "2", memory: 4Gi }
+    limits: { cpu: "8", memory: 16Gi }
+  maxParallelRuns: 4          # per pod; solver workers scale out by adding pods (NFR-T-06)
+scheduler:
+  enabled: true               # exactly one pod runs schedules and the SMTP sender
+  resources:
+    requests: { cpu: "1", memory: 2Gi }
+    limits: { cpu: "4", memory: 8Gi }
+
+config:
+  timezone: Asia/Hebron
+  weekend: "4,5"              # 0 = Monday; default Friday and Saturday
+  paymentHours: "08:00-15:00"
+  publicUrl: https://qarar.internal
+  smtpHost: ""                # internal relay; empty = outbox only
+  smtpFrom: qarar@bank.internal
+  llmBaseUrl: ""              # locally hosted OpenAI-compatible endpoint (vLLM) in the GPU zone; empty = template engine
+
+oidc:
+  enabled: true
+  issuer: https://sso.internal/realms/qarar
+  audience: qarar-api
+  clientId: qarar-web
+  jwksUrl: ""                 # optional in-cluster URL for the realm certs
+
+# Secrets are created by Vault / External Secrets, never by this chart. Keys expected:
+#   database-url   postgresql+psycopg://user:pass@pg-rw.data.svc:5432/qarar
+#   pseudonym-key  HMAC key for customer pseudonymisation
+existingSecret: qarar-secrets
+
+persistence:
+  snapshots:
+    size: 200Gi
+    storageClass: ""
+    accessMode: ReadWriteMany  # shared by API and scheduler pods
+
+service:
+  port: 8000
+ingress:
+  enabled: true
+  className: nginx
+  host: qarar.internal
+  tlsSecret: qarar-tls
+  annotations: {}
+
+networkPolicy:
+  enabled: true               # default-deny; allow only what QARAR needs (B7 "Network")
+  ingressNamespace: ingress-nginx
+  databaseCidr: 10.20.0.0/24
+  identityCidr: 10.30.0.0/24
+  smtpCidr: ""
+  llmCidr: ""
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  fsGroup: 10001
+  seccompProfile: { type: RuntimeDefault }
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities: { drop: [ALL] }

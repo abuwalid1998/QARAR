@@ -10,7 +10,9 @@ RUN npm run build
 FROM python:3.12-slim-bookworm AS api
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \
     QARAR_DATABASE_URL=sqlite:////data/qarar.db QARAR_SNAPSHOT_DIR=/data/snapshots
-RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 && rm -rf /var/lib/apt/lists/* \
+# libgomp1: LightGBM/OR-Tools; pango + harfbuzz: WeasyPrint PDF with Arabic shaping; dejavu: monospace in packs
+RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 libpango-1.0-0 libpangoft2-1.0-0 \
+        libharfbuzz-subset0 fonts-dejavu-core && rm -rf /var/lib/apt/lists/* \
     && useradd --uid 10001 --create-home qarar && mkdir -p /data && chown qarar /data
 WORKDIR /app/backend
 COPY backend/pyproject.toml ./

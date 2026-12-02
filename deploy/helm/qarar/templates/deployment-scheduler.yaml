@@ -1,0 +1,48 @@
+{{- if .Values.scheduler.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "qarar.fullname" . }}-scheduler
+  labels:
+    {{- include "qarar.labels" . | nindent 4 }}
+    app.kubernetes.io/component: scheduler
+spec:
+  replicas: 1
+  {{- if eq "scheduler" "scheduler" }}
+  strategy: { type: Recreate }   # never two schedulers at once
+  {{- end }}
+  selector:
+    matchLabels: { app.kubernetes.io/instance: {{ .Release.Name }}, app.kubernetes.io/component: scheduler }
+  template:
+    metadata:
+      labels:
+        {{- include "qarar.labels" . | nindent 8 }}
+        app.kubernetes.io/component: scheduler
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      automountServiceAccountToken: false
+      securityContext: {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: qarar
+          image: {{ include "qarar.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext: {{- toYaml .Values.securityContext | nindent 12 }}
+          env:
+            {{- include "qarar.env" . | nindent 12 }}
+            - { name: QARAR_SCHEDULER, value: "on" }
+            - { name: QARAR_MAX_PARALLEL_RUNS, value: "2" }
+          ports: [{ name: http, containerPort: 8000 }]
+          readinessProbe: { httpGet: { path: /health, port: http }, periodSeconds: 10 }
+          livenessProbe: { httpGet: { path: /health, port: http }, initialDelaySeconds: 30, periodSeconds: 20 }
+          resources: {{- toYaml .Values.scheduler.resources | nindent 12 }}
+          volumeMounts:
+            - { name: snapshots, mountPath: /data }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: snapshots
+          persistentVolumeClaim: { claimName: {{ include "qarar.fullname" . }}-snapshots }
+        - name: tmp
+          emptyDir: {}
+{{- end }}

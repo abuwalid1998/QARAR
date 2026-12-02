@@ -231,3 +231,20 @@ def test_openapi_published(client):
 def test_snapshots_written(client):
     from qarar.core.config import get_settings
     assert any(Path(get_settings().snapshot_dir).glob("*.json"))
+
+
+def test_pdf_decision_pack_with_arabic(client):
+    r = client.post("/api/v1/runs", json={"problem": {"module": "M1.buffer"}, "monte_carlo_paths": 200}, headers=H("amal.analyst"))
+    rid = wait_run(client, r.json()["run_id"], "amal.analyst")["run_id"]
+    pdf = client.get(f"/api/v1/reports/{rid}/decision-pack.pdf", headers=H("amal.analyst"))
+    assert pdf.status_code == 200 and pdf.content[:5] == b"%PDF-" and pdf.headers["content-type"] == "application/pdf"
+    # the bundled Arabic font is embedded (no reliance on system fonts in air-gapped installs) and text is extractable
+    import io
+
+    from pypdf import PdfReader
+    reader = PdfReader(io.BytesIO(pdf.content))
+    fonts = {str(f.get_object().get("/BaseFont")) for pg in reader.pages for f in (pg["/Resources"].get("/Font") or {}).values()}
+    assert any("QararPlexArabic" in f for f in fonts)
+    assert "حزمة القرار" in reader.pages[0].extract_text()
+    html = client.post("/api/v1/reports", json={"run_id": rid, "format": "html"}, headers=H("amal.analyst")).text
+    assert "حزمة القرار" in html and "Approval record" in html

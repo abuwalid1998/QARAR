@@ -1,0 +1,7 @@
+QARAR {{ .Chart.AppVersion }} ({{ .Values.edition }} edition) is deployed.
+
+  URL:        https://{{ .Values.ingress.host }}
+  API docs:   https://{{ .Values.ingress.host }}/api/docs
+  Identity:   {{ .Values.oidc.issuer }}
+
+The scheduler runs in a single pod ({{ .Values.scheduler.enabled }}). Secrets come from "{{ .Values.existingSecret }}".
