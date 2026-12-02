@@ -1,8 +1,9 @@
 """Identity, RBAC and segregation-of-duties primitives (B7).
 
-Production deployments validate OIDC bearer tokens issued by Keycloak (federated to the client IdP).
-For development and demos, ``QARAR_AUTH_MODE=dev`` accepts tokens of the form ``dev:<username>``
-against the static directory below, so every role in the BRD personas table can be exercised.
+Production deployments (``QARAR_AUTH_MODE=oidc``) validate OIDC bearer tokens issued by Keycloak, federated
+to the client IdP (see :mod:`qarar.core.oidc`). For development and demos, ``QARAR_AUTH_MODE=dev`` also accepts
+tokens of the form ``dev:<username>`` against the static directory below, so every role in the BRD personas
+table can be exercised. Dev tokens are always rejected in ``oidc`` mode.
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ from enum import StrEnum
 
 from fastapi import Depends, Header
 
+from . import oidc
 from .config import get_settings
 from .errors import ProblemError, forbidden
 
@@ -55,22 +57,53 @@ DEV_DIRECTORY: dict[str, Principal] = {
 }
 
 
+def _unauthorized(detail: str) -> ProblemError:
+    return ProblemError(401, "Unauthorized", detail, "https://qarar.dev/problems/unauthorized")
+
+
+def principal_from_claims(claims: dict) -> Principal:
+    st = get_settings()
+    roles = frozenset(Role(r) for r in oidc.roles_from_claims(claims, st.oidc_client_id) if r in Role._value2member_map_)
+    if not roles:
+        raise forbidden("The token carries no QARAR role")
+    username = claims.get("preferred_username") or claims["sub"]
+    insts = oidc.institutions_from_claims(claims, st.oidc_institutions_claim)
+    return Principal(username=str(username), display_name=str(claims.get("name") or username), roles=roles,
+                     institutions=frozenset(insts), mfa=oidc.mfa_from_claims(claims, st))
+
+
 def current_principal(authorization: str | None = Header(default=None)) -> Principal:
     if not authorization or not authorization.lower().startswith("bearer "):
-        raise ProblemError(401, "Unauthorized", "Missing bearer token", "https://qarar.dev/problems/unauthorized")
+        raise _unauthorized("Missing bearer token")
     token = authorization.split(" ", 1)[1].strip()
-    if get_settings().auth_mode == "dev" and token.startswith("dev:"):
-        user = DEV_DIRECTORY.get(token[4:])
-        if user:
+    st = get_settings()
+    if token.startswith("dev:"):
+        if st.auth_mode == "dev" and (user := DEV_DIRECTORY.get(token[4:])):
             return user
-    # OIDC validation (JWKS from Keycloak) plugs in here; see docs/architecture.md.
-    raise ProblemError(401, "Unauthorized", "Invalid or expired token", "https://qarar.dev/problems/unauthorized")
+        raise _unauthorized("Invalid or expired token")
+    if not st.oidc_issuer:
+        raise _unauthorized("Invalid or expired token")
+    try:
+        claims = oidc.decode(token, st)
+    except oidc.TokenError as e:
+        raise _unauthorized(f"Invalid or expired token ({e})") from e
+    return principal_from_claims(claims)
+
+
+def require_mfa(p: Principal, action: str) -> None:
+    """B7: MFA is mandatory for approvers and administrators."""
+    if not p.mfa:
+        raise ProblemError(403, "Step-up authentication required",
+                           f"{action} requires multi-factor authentication; sign in again with your second factor",
+                           "https://qarar.dev/problems/mfa-required")
 
 
 def require(*roles: Role):
     def _dep(p: Principal = Depends(current_principal)) -> Principal:
         if not p.has(*roles):
             raise forbidden(f"Requires one of roles: {', '.join(r.value for r in roles)}")
+        if not (p.roles & set(roles)):  # granted only through the admin role
+            require_mfa(p, "Administrator access")
         return p
 
     return _dep

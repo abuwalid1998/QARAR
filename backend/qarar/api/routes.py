@@ -58,6 +58,8 @@ def meta() -> dict[str, Any]:
     st = get_settings()
     return {"product": "QARAR Decision Intelligence Platform", "tagline": "Predict. Optimize. Decide.", "version": __version__,
             "edition": st.edition, "modules": MODULES, "forms": modules.FORM_SPECS,
+            "auth": {"mode": st.auth_mode, "issuer": st.oidc_issuer or None, "client_id": st.oidc_client_id,
+                     "audience": st.oidc_audience},
             "dev_users": [{"username": u.username, "display_name": u.display_name, "roles": sorted(r.value for r in u.roles)}
                           for u in DEV_DIRECTORY.values()] if st.auth_mode == "dev" else []}
 

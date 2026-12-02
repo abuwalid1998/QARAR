@@ -8,7 +8,8 @@ const en = {
     supervision: "Supervision planning", studio: "Scenario studio", approvals: "Approvals", assistant: "Assistant",
     models: "Models", audit: "Audit trail",
   },
-  user: { signed_in_as: "Signed in as", switch: "Switch user" },
+  user: { signed_in_as: "Signed in as", switch: "Switch user", sign_in: "Sign in", sign_out: "Sign out",
+    sign_in_title: "Sign in to QARAR", sign_in_lead: "Use your organisation account. Approvers are asked for their second factor." },
   lang: { toggle: "العربية" },
   overview: {
     title: "Decisions on record",
@@ -65,7 +66,8 @@ const ar: typeof en = {
     supervision: "تخطيط الرقابة", studio: "استوديو السيناريوهات", approvals: "الموافقات", assistant: "المساعد",
     models: "النماذج", audit: "سجل التدقيق",
   },
-  user: { signed_in_as: "المستخدم الحالي", switch: "تبديل المستخدم" },
+  user: { signed_in_as: "المستخدم الحالي", switch: "تبديل المستخدم", sign_in: "تسجيل الدخول", sign_out: "تسجيل الخروج",
+    sign_in_title: "تسجيل الدخول إلى قرار", sign_in_lead: "استخدم حساب مؤسستك. يُطلب من المعتمِدين العامل الثاني للتحقق." },
   lang: { toggle: "English" },
   overview: {
     title: "القرارات المسجلة",

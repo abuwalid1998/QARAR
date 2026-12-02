@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 from ..audit import service as audit
 from ..core.db import Approval, Recommendation, Run
 from ..core.errors import conflict, forbidden, not_found, unprocessable
-from ..core.security import Principal, Role
+from ..core.security import Principal, Role, require_mfa
 from ..core.util import utcnow
 
 
@@ -46,6 +46,7 @@ def submit(s: Session, p: Principal, rec_id: str, note: str = "") -> Recommendat
 def decide(s: Session, p: Principal, rec_id: str, decision: str, comment: str, override: dict[str, Any] | None) -> Recommendation:
     if not p.has(Role.APPROVER) or Role.VALIDATOR in p.roles:
         raise forbidden("Only approvers can decide; validators cannot approve business decisions")
+    require_mfa(p, "Approving, amending or rejecting a recommendation")
     r = get(s, rec_id)
     if r.status != "pending":
         raise conflict(f"Recommendation is not pending approval (current: {r.status})")

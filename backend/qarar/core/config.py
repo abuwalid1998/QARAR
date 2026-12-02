@@ -28,6 +28,16 @@ class Settings:
     # template engine, which never leaves the process (GOV-05).
     llm_base_url: str = field(default_factory=lambda: _env("LLM_BASE_URL", ""))
     llm_model: str = field(default_factory=lambda: _env("LLM_MODEL", "qwen2.5-72b-instruct"))
+    # OIDC (Keycloak federated to the client IdP). Used when auth_mode = "oidc"; in "dev" mode JWTs are also
+    # accepted when an issuer is configured, alongside the demo dev:<user> tokens.
+    oidc_issuer: str = field(default_factory=lambda: _env("OIDC_ISSUER", ""))
+    oidc_audience: str = field(default_factory=lambda: _env("OIDC_AUDIENCE", "qarar-api"))
+    oidc_client_id: str = field(default_factory=lambda: _env("OIDC_CLIENT_ID", "qarar-web"))
+    oidc_jwks_url: str = field(default_factory=lambda: _env("OIDC_JWKS_URL", ""))  # default: issuer + Keycloak certs path
+    oidc_jwks_file: str = field(default_factory=lambda: _env("OIDC_JWKS_FILE", ""))  # air-gapped: static JWKS
+    oidc_institutions_claim: str = field(default_factory=lambda: _env("OIDC_INSTITUTIONS_CLAIM", "qarar_institutions"))
+    oidc_mfa_amr: tuple[str, ...] = field(default_factory=lambda: tuple(_env("OIDC_MFA_AMR", "mfa,otp,hwk,swk,totp,webauthn").split(",")))
+    oidc_mfa_acr: tuple[str, ...] = field(default_factory=lambda: tuple(x for x in _env("OIDC_MFA_ACR", "2,3,aal2,aal3").split(",") if x))
     cors_origins: tuple[str, ...] = field(
         default_factory=lambda: tuple(_env("CORS_ORIGINS", "http://localhost:5173,http://localhost:8080").split(","))
     )

@@ -1,0 +1,236 @@
+{
+  "realm": "qarar",
+  "enabled": true,
+  "sslRequired": "external",
+  "displayName": "QARAR",
+  "accessTokenLifespan": 300,
+  "ssoSessionIdleTimeout": 1800,
+  "bruteForceProtected": true,
+  "passwordPolicy": "length(12) and notUsername",
+  "roles": {
+    "realm": [
+      {
+        "name": "qarar-analyst"
+      },
+      {
+        "name": "qarar-data_steward"
+      },
+      {
+        "name": "qarar-approver"
+      },
+      {
+        "name": "qarar-validator"
+      },
+      {
+        "name": "qarar-auditor"
+      },
+      {
+        "name": "qarar-admin"
+      }
+    ]
+  },
+  "clientScopes": [
+    {
+      "name": "qarar",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true"
+      },
+      "protocolMappers": [
+        {
+          "name": "audience qarar-api",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "qarar-api",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        },
+        {
+          "name": "qarar_institutions",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "config": {
+            "user.attribute": "qarar_institutions",
+            "claim.name": "qarar_institutions",
+            "jsonType.label": "String",
+            "multivalued": "true",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        },
+        {
+          "name": "amr",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-amr-mapper",
+          "config": {
+            "access.token.claim": "true",
+            "id.token.claim": "true"
+          }
+        }
+      ]
+    }
+  ],
+  "clients": [
+    {
+      "clientId": "qarar-web",
+      "name": "QARAR web",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "implicitFlowEnabled": false,
+      "redirectUris": [
+        "http://localhost:8000/auth/callback",
+        "http://localhost:5173/auth/callback"
+      ],
+      "webOrigins": [
+        "http://localhost:8000",
+        "http://localhost:5173"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "http://localhost:8000##http://localhost:5173"
+      },
+      "defaultClientScopes": [
+        "profile",
+        "roles",
+        "qarar"
+      ]
+    }
+  ],
+  "requiredActions": [
+    {
+      "alias": "CONFIGURE_TOTP",
+      "name": "Configure OTP",
+      "enabled": true,
+      "defaultAction": false,
+      "priority": 10
+    }
+  ],
+  "users": [
+    {
+      "username": "amal",
+      "firstName": "Amal",
+      "lastName": "Analyst",
+      "email": "amal@qarar.invalid",
+      "emailVerified": true,
+      "enabled": true,
+      "attributes": {
+        "qarar_institutions": [
+          "*"
+        ]
+      },
+      "credentials": [
+        {
+          "type": "password",
+          "value": "change-me-dev-only",
+          "temporary": true
+        }
+      ],
+      "realmRoles": [
+        "qarar-analyst",
+        "qarar-data_steward"
+      ],
+      "requiredActions": []
+    },
+    {
+      "username": "sara",
+      "firstName": "Sara",
+      "lastName": "Approver",
+      "email": "sara@qarar.invalid",
+      "emailVerified": true,
+      "enabled": true,
+      "attributes": {
+        "qarar_institutions": [
+          "*"
+        ]
+      },
+      "credentials": [
+        {
+          "type": "password",
+          "value": "change-me-dev-only",
+          "temporary": true
+        }
+      ],
+      "realmRoles": [
+        "qarar-approver"
+      ],
+      "requiredActions": [
+        "CONFIGURE_TOTP"
+      ]
+    },
+    {
+      "username": "yusuf",
+      "firstName": "Yusuf",
+      "lastName": "Validator",
+      "email": "yusuf@qarar.invalid",
+      "emailVerified": true,
+      "enabled": true,
+      "attributes": {
+        "qarar_institutions": [
+          "*"
+        ]
+      },
+      "credentials": [
+        {
+          "type": "password",
+          "value": "change-me-dev-only",
+          "temporary": true
+        }
+      ],
+      "realmRoles": [
+        "qarar-validator"
+      ],
+      "requiredActions": []
+    },
+    {
+      "username": "lina",
+      "firstName": "Lina",
+      "lastName": "Auditor",
+      "email": "lina@qarar.invalid",
+      "emailVerified": true,
+      "enabled": true,
+      "attributes": {
+        "qarar_institutions": [
+          "*"
+        ]
+      },
+      "credentials": [
+        {
+          "type": "password",
+          "value": "change-me-dev-only",
+          "temporary": true
+        }
+      ],
+      "realmRoles": [
+        "qarar-auditor"
+      ],
+      "requiredActions": []
+    },
+    {
+      "username": "rami",
+      "firstName": "Rami",
+      "lastName": "BANK01",
+      "email": "rami@qarar.invalid",
+      "emailVerified": true,
+      "enabled": true,
+      "attributes": {
+        "qarar_institutions": [
+          "BANK01"
+        ]
+      },
+      "credentials": [
+        {
+          "type": "password",
+          "value": "change-me-dev-only",
+          "temporary": true
+        }
+      ],
+      "realmRoles": [
+        "qarar-analyst"
+      ],
+      "requiredActions": []
+    }
+  ]
+}

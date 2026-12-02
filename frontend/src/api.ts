@@ -18,12 +18,14 @@ export type FormField = {
   min?: number; max?: number; step?: number; options?: string[]; readonly?: boolean;
 };
 export type Meta = { product: string; version: string; edition: string; modules: Record<string, string>;
-  forms: Record<string, FormField[]>; dev_users: { username: string; display_name: string; roles: string[] }[] };
+  forms: Record<string, FormField[]>; auth: { mode: "dev" | "oidc"; issuer: string | null; client_id: string }; dev_users: { username: string; display_name: string; roles: string[] }[] };
 export type Scenario = { id: string; version: number; ref: string; name: string; description: string; status: string;
   shocks: any[]; owner: string; created_at: string };
 export type Recommendation = { id: string; run_id: string; module: string; title: string; status: string; maker: string;
   summary: { headline: Headline; kpis: Kpi[] }; levels_required: number; levels_done: number; created_at: string;
   submitted_at: string | null; approvals: { level: number; approver: string; decision: string; comment: string; override: any; decided_at: string }[] };
+
+import { bearer, login } from "./auth";
 
 export class ApiError extends Error {
   constructor(public status: number, public problem: any) {
@@ -44,7 +46,8 @@ function key() {
 }
 
 export async function api<T = any>(path: string, init: RequestInit & { json?: any } = {}): Promise<T> {
-  const headers: Record<string, string> = { Authorization: `Bearer dev:${currentUser()}`, ...(init.headers as any) };
+  const token = await bearer(currentUser());
+  const headers: Record<string, string> = { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(init.headers as any) };
   let body = init.body;
   if (init.json !== undefined) {
     headers["Content-Type"] = "application/json";
@@ -54,12 +57,14 @@ export async function api<T = any>(path: string, init: RequestInit & { json?: an
   const r = await fetch(`/api/v1${path}`, { ...init, headers, body });
   const ct = r.headers.get("content-type") || "";
   const data = ct.includes("json") ? await r.json() : await r.text();
+  if (r.status === 401 && path !== "/meta") { login(); throw new ApiError(r.status, data); }
+  if (r.status === 403 && data?.type?.endsWith("/mfa-required")) { login(true); throw new ApiError(r.status, data); }
   if (!r.ok) throw new ApiError(r.status, data);
   return data as T;
 }
 
 export async function download(path: string, filename: string) {
-  const r = await fetch(`/api/v1${path}`, { headers: { Authorization: `Bearer dev:${currentUser()}` } });
+  const r = await fetch(`/api/v1${path}`, { headers: { Authorization: `Bearer ${await bearer(currentUser())}` } });
   if (!r.ok) throw new ApiError(r.status, await r.json().catch(() => ({})));
   const blob = await r.blob();
   const a = document.createElement("a");

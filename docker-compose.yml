@@ -23,6 +23,19 @@ services:
       # QARAR_LLM_BASE_URL: http://vllm:8000   # optional locally hosted LLM (OpenAI-compatible)
     ports: ["8000:8000"]
     volumes: [snapshots:/data]
+  # Optional identity provider: `docker compose --profile sso up`. Then set on the qarar service:
+  #   QARAR_AUTH_MODE=oidc
+  #   QARAR_OIDC_ISSUER=http://localhost:8081/realms/qarar          (what the browser sees, = token `iss`)
+  #   QARAR_OIDC_JWKS_URL=http://keycloak:8081/realms/qarar/protocol/openid-connect/certs  (in-network)
+  keycloak:
+    profiles: [sso]
+    image: quay.io/keycloak/keycloak:25.0.6
+    command: ["start-dev", "--import-realm", "--http-port=8081"]
+    environment:
+      KEYCLOAK_ADMIN: admin
+      KEYCLOAK_ADMIN_PASSWORD: admin-dev-only
+    volumes: ["./deploy/keycloak/realm-qarar.json:/opt/keycloak/data/import/realm-qarar.json:ro"]
+    ports: ["8081:8081"]
 volumes:
   pgdata:
   snapshots:
