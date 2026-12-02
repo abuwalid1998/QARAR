@@ -96,7 +96,7 @@ export default function App() {
             <Route path="/" element={<Overview />} />
             <Route path="/liquidity" element={<ModulePage meta={meta} section="liquidity" modules={["M1.outage_reroute", "M1.buffer", "M1.schedule"]} />} />
             <Route path="/credit" element={<ModulePage meta={meta} section="credit" modules={["M2.allocation"]} />} />
-            <Route path="/aml" element={<ModulePage meta={meta} section="aml" modules={["M3.triage"]} />} />
+            <Route path="/aml" element={<ModulePage meta={meta} section="aml" modules={["M3.triage", "M3.quality_backtest"]} />} />
             <Route path="/supervision" element={<ModulePage meta={meta} section="supervision" modules={["M4.schedule"]} />} />
             <Route path="/studio" element={<Studio meta={meta} />} />
             <Route path="/approvals" element={<Approvals />} />

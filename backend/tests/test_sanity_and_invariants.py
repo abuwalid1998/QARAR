@@ -89,3 +89,13 @@ def test_cp_sat_triage_is_deterministic():
     a = m3.triage(al, an, seed=5)
     b = m3.triage(al, an, seed=5)
     assert [x["analyst_id"] for x in a["assignments"]] == [x["analyst_id"] for x in b["assignments"]]
+
+
+def test_triage_quality_backtest_beats_fifo_and_keeps_mandatory():
+    from qarar.optimize import m3_quality
+    # reference size: tiny samples are dominated by noise (the optimizer must also spend hours on mandatory alerts)
+    r = m3_quality.backtest(periods=2, n_alerts=150, n_analysts=8)
+    s = r["summary"]
+    assert s["optimizer"]["mandatory_coverage"] == 1.0
+    assert s["optimizer"]["confirmed_coverage"] >= s["fifo"]["confirmed_coverage"]
+    assert 0 <= s["optimizer"]["hit_rate"] <= 1 and s["optimizer"]["confirmed"] > 0

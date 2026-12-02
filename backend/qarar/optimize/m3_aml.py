@@ -8,6 +8,12 @@ s.t. sum_k x_{j,k} <= 1                 for all j
 
 If mandatory alerts alone cannot fit, the model is infeasible *by design*: QARAR reports the shortfall
 in analyst hours and escalates, and never drops a mandatory alert (BR-AML-03).
+
+Linked alerts (BR-AML-06) are grouped into **cases** before optimisation: alerts on the same customer, or on
+customers connected in the transaction network, are investigated together by one analyst. A case is
+mandatory if any member is; its effort is the members' effort times an efficiency factor (shared review);
+an analyst may take it only with every skill and language it needs and no conflict with any customer in it.
+The formulation above then applies with j ranging over cases.
 """
 
 from __future__ import annotations
@@ -16,6 +22,7 @@ import math
 import time
 from typing import Any
 
+import networkx as nx
 import pandas as pd
 from ortools.sat.python import cp_model
 
@@ -29,45 +36,96 @@ def urgency(sla_hours_left: float, horizon_h: float = 24.0) -> float:
     return 1.0 + 2.0 * math.exp(-max(sla_hours_left, 0.0) / horizon_h)
 
 
-def eligibility(alerts: pd.DataFrame, analysts: pd.DataFrame) -> dict[str, list[str]]:
+def build_cases(alerts: pd.DataFrame, links: pd.DataFrame | None = None, max_case_size: int = 8,
+                max_case_hours: float | None = None, efficiency: float = 0.85) -> dict[str, list[str]]:
+    """Connected components over alerts joined by shared customer or a transaction link between customers.
+
+    Components are split so no case exceeds ``max_case_size`` alerts or ``max_case_hours`` of effort (the
+    largest analyst's capacity), so every case stays workable by one analyst in the period.
+    """
+    eff = dict(zip(alerts.alert_id, alerts.effort_hours))
+    g = nx.Graph()
+    g.add_nodes_from(alerts.alert_id)
+    by_cust = alerts.groupby("customer_id")["alert_id"].apply(list).to_dict()
+    for ids in by_cust.values():
+        for a, b in zip(ids, ids[1:]):
+            g.add_edge(a, b)
+    if links is not None and len(links):
+        for ca, cb in zip(links.customer_a, links.customer_b):
+            if ca in by_cust and cb in by_cust:
+                g.add_edge(by_cust[ca][0], by_cust[cb][0])
+    cases: dict[str, list[str]] = {}
+
+    def emit(part: list[str]) -> None:
+        cases[f"CASE-{part[0]}" if len(part) > 1 else part[0]] = part
+
+    for comp in sorted((sorted(c) for c in nx.connected_components(g)), key=lambda c: c[0]):
+        part: list[str] = []
+        for j in comp:
+            trial = part + [j]
+            hours = sum(float(eff[x]) for x in trial) * (efficiency if len(trial) > 1 else 1.0)
+            if part and (len(trial) > max_case_size or (max_case_hours is not None and hours > max_case_hours)):
+                emit(part)
+                part = [j]
+            else:
+                part = trial
+        if part:
+            emit(part)
+    return cases
+
+
+def eligibility(alerts: pd.DataFrame, analysts: pd.DataFrame, cases: dict[str, list[str]] | None = None) -> dict[str, list[str]]:
+    al = alerts.set_index("alert_id")
+    cases = cases or {j: [j] for j in al.index}
     elig: dict[str, list[str]] = {}
-    for a in alerts.itertuples():
-        elig[a.alert_id] = [k.analyst_id for k in analysts.itertuples()
-                            if a.skill in k.skills and a.language in k.languages and a.customer_id not in k.conflicts]
+    for cid, members in cases.items():
+        skills = {al.at[j, "skill"] for j in members}
+        langs = {al.at[j, "language"] for j in members}
+        custs = {al.at[j, "customer_id"] for j in members}
+        elig[cid] = [k.analyst_id for k in analysts.itertuples()
+                     if skills <= set(k.skills) and langs <= set(k.languages) and not custs & set(k.conflicts)]
     return elig
 
 
-def mandatory_shortfall(alerts: pd.DataFrame, analysts: pd.DataFrame, elig: dict[str, list[str]]) -> dict[str, Any]:
+def mandatory_shortfall(alerts: pd.DataFrame, analysts: pd.DataFrame, elig: dict[str, list[str]],
+                        cases: dict[str, list[str]] | None = None) -> dict[str, Any]:
     mand = alerts[alerts.mandatory_flag]
     need = float(mand.effort_hours.sum())
     have = float(analysts.capacity_hours.sum())
-    no_one = [a for a in mand.alert_id if not elig[a]]
+    cases = cases or {j: [j] for j in alerts.alert_id}
+    mand_ids = set(mand.alert_id)
+    no_one = [cid for cid, m in cases.items() if mand_ids & set(m) and not elig[cid]]
     return {"mandatory_alerts": int(len(mand)), "mandatory_hours": round(need, 2), "capacity_hours": round(have, 2),
             "shortfall_hours": round(max(0.0, need - have), 2), "mandatory_without_eligible_analyst": no_one}
 
 
-def triage(alerts: pd.DataFrame, analysts: pd.DataFrame, *, horizon_h: float = 24.0,
-           policy: SolverPolicy | None = None, seed: int = 0) -> dict[str, Any]:
+def triage(alerts: pd.DataFrame, analysts: pd.DataFrame, *, horizon_h: float = 24.0, links: pd.DataFrame | None = None,
+           case_efficiency: float = 0.85, policy: SolverPolicy | None = None, seed: int = 0) -> dict[str, Any]:
     policy = policy or SolverPolicy()
     al = alerts.set_index("alert_id")
-    elig = eligibility(alerts, analysts)
     cap = dict(zip(analysts.analyst_id, analysts.capacity_hours))
-    hours = {j: int(round(float(al.at[j, "effort_hours"]) * 10)) for j in al.index}  # tenths of an hour
+    cases = build_cases(alerts, links, max_case_hours=max(cap.values()), efficiency=case_efficiency)
+    elig = eligibility(alerts, analysts, cases)
     ups = {j: urgency(float(al.at[j, "sla_hours_left"]), horizon_h) for j in al.index}
     value = {j: float(al.at[j, "p_suspicious"]) * float(al.at[j, "severity_value"]) * ups[j] for j in al.index}
+    c_effort = {c: sum(float(al.at[j, "effort_hours"]) for j in m) * (case_efficiency if len(m) > 1 else 1.0)
+                for c, m in cases.items()}
+    c_hours = {c: int(round(e * 10)) for c, e in c_effort.items()}  # tenths of an hour
+    c_value = {c: sum(value[j] for j in m) for c, m in cases.items()}
+    c_mand = {c: any(bool(al.at[j, "mandatory_flag"]) for j in m) for c, m in cases.items()}
     model = cp_model.CpModel()
-    x = {(j, k): model.new_bool_var(f"x_{j}_{k}") for j in al.index for k in elig[j]}
-    for j in al.index:
-        vars_j = [x[j, k] for k in elig[j]]
-        if bool(al.at[j, "mandatory_flag"]):
-            model.add(sum(vars_j) == 1) if vars_j else model.add_bool_or([])  # infeasible if nobody eligible
-        elif vars_j:
-            model.add(sum(vars_j) <= 1)
+    x = {(c, k): model.new_bool_var(f"x_{c}_{k}") for c in cases for k in elig[c]}
+    for c in cases:
+        vars_c = [x[c, k] for k in elig[c]]
+        if c_mand[c]:
+            model.add(sum(vars_c) == 1) if vars_c else model.add_bool_or([])  # infeasible if nobody eligible
+        elif vars_c:
+            model.add(sum(vars_c) <= 1)
     for k, H in cap.items():
-        terms = [hours[j] * x[j, k] for j in al.index if (j, k) in x]
+        terms = [c_hours[c] * x[c, k] for c in cases if (c, k) in x]
         if terms:
             model.add(sum(terms) <= int(round(H * 10)))
-    model.maximize(sum(int(round(value[j] * SCALE)) * v for (j, _), v in x.items()))
+    model.maximize(sum(int(round(c_value[c] * SCALE)) * v for (c, _), v in x.items()))
     solver = cp_model.CpSolver()
     solver.parameters.max_time_in_seconds = policy.time_limit_s
     solver.parameters.relative_gap_limit = policy.mip_gap
@@ -83,36 +141,43 @@ def triage(alerts: pd.DataFrame, analysts: pd.DataFrame, *, horizon_h: float = 2
     if status in ("optimal", "feasible"):
         obj, bound = solver.objective_value / SCALE, solver.best_objective_bound / SCALE
         solve |= {"objective": round(obj, 4), "mip_gap": round(abs(bound - obj) / max(1e-9, abs(obj)), 6)}
-    res: dict[str, Any] = {"solve": solve, "capacity": mandatory_shortfall(alerts, analysts, elig)}
+    res: dict[str, Any] = {"solve": solve, "capacity": mandatory_shortfall(alerts, analysts, elig, cases)}
     if status not in ("optimal", "feasible"):
         res["escalation"] = {
             "reason": "Mandatory-review alerts exceed analyst capacity or lack an eligible analyst. "
                       "No mandatory alert has been dropped; add capacity or reassign.",
             **res["capacity"]}
         return res
-    assign = {j: k for (j, k), v in x.items() if solver.value(v)}
+    case_of = {j: c for c, m in cases.items() for j in m}
+    c_assign = {c: k for (c, k), v in x.items() if solver.value(v)}
+    assign = {j: c_assign[case_of[j]] for j in al.index if case_of[j] in c_assign}
     load = {k: 0.0 for k in cap}
-    for j, k in assign.items():
-        load[k] += float(al.at[j, "effort_hours"])
+    for c, k in c_assign.items():
+        load[k] += c_effort[c]
     rows = []
     for j in al.index:
-        rows.append({"alert_id": j, "analyst_id": assign.get(j), "selected": j in assign,
-                     "mandatory": bool(al.at[j, "mandatory_flag"]), "p_suspicious": float(al.at[j, "p_suspicious"]),
-                     "expected_value": round(value[j], 4), "urgency": round(ups[j], 3),
-                     "effort_hours": float(al.at[j, "effort_hours"]), "sla_hours_left": float(al.at[j, "sla_hours_left"]),
-                     "scenario_code": al.at[j, "scenario_code"], "skill": al.at[j, "skill"],
-                     "language": al.at[j, "language"],
+        c = case_of[j]
+        rows.append({"alert_id": j, "case_id": c, "case_size": len(cases[c]), "analyst_id": assign.get(j),
+                     "selected": j in assign, "mandatory": bool(al.at[j, "mandatory_flag"]),
+                     "p_suspicious": float(al.at[j, "p_suspicious"]), "expected_value": round(value[j], 4),
+                     "urgency": round(ups[j], 3), "effort_hours": float(al.at[j, "effort_hours"]),
+                     "sla_hours_left": float(al.at[j, "sla_hours_left"]), "scenario_code": al.at[j, "scenario_code"],
+                     "skill": al.at[j, "skill"], "language": al.at[j, "language"], "customer_id": al.at[j, "customer_id"],
                      "reason_codes": al.at[j, "reason_codes"] if "reason_codes" in al.columns else []})
     rows.sort(key=lambda r: (not r["mandatory"], -r["expected_value"]))
     escalate = [r for r in rows if not r["selected"] and r["sla_hours_left"] <= horizon_h]
-    fifo = fifo_baseline(alerts, analysts, elig)
-    sel_val = sum(value[j] for j in assign)
+    fifo = fifo_baseline(alerts, analysts, eligibility(alerts, analysts))
+    multi = {c: m for c, m in cases.items() if len(m) > 1}
     res.update({
         "assignments": rows,
+        "cases": [{"case_id": c, "alerts": m, "analyst_id": c_assign.get(c), "effort_hours": round(c_effort[c], 2),
+                   "expected_value": round(c_value[c], 4), "mandatory": c_mand[c],
+                   "customers": sorted({al.at[j, "customer_id"] for j in m})} for c, m in multi.items()],
+        "case_count": len(cases), "linked_cases": len(multi), "linked_alerts": sum(len(m) for m in multi.values()),
         "selected_count": len(assign),
         "selected_mandatory": sum(1 for j in assign if bool(al.at[j, "mandatory_flag"])),
         "expected_true_positives": round(sum(float(al.at[j, "p_suspicious"]) for j in assign), 3),
-        "expected_value": round(sel_val, 4),
+        "expected_value": round(sum(value[j] for j in assign), 4),
         "analyst_load": [{"analyst_id": k, "assigned_hours": round(v, 2), "capacity_hours": cap[k],
                           "utilisation": round(v / cap[k], 4)} for k, v in load.items()],
         "sla_escalations": [{"alert_id": r["alert_id"], "sla_hours_left": r["sla_hours_left"],
@@ -131,15 +196,15 @@ def fifo_baseline(alerts: pd.DataFrame, analysts: pd.DataFrame, elig: dict[str, 
     """Status quo: oldest alerts first, first eligible analyst with room."""
     left = dict(zip(analysts.analyst_id, analysts.capacity_hours))
     tp = 0.0
-    n = 0
+    picked: list[str] = []
     for a in alerts.sort_values("age_hours", ascending=False).itertuples():
         for k in elig[a.alert_id]:
             if left[k] >= a.effort_hours:
                 left[k] -= a.effort_hours
                 tp += a.p_suspicious
-                n += 1
+                picked.append(a.alert_id)
                 break
-    return {"selected_count": n, "expected_true_positives": round(tp, 3)}
+    return {"selected_count": len(picked), "expected_true_positives": round(tp, 3), "selected_ids": picked}
 
 
 def check_invariants(res: dict[str, Any], alerts: pd.DataFrame, analysts: pd.DataFrame) -> list[str]:
@@ -151,12 +216,24 @@ def check_invariants(res: dict[str, Any], alerts: pd.DataFrame, analysts: pd.Dat
     for j in alerts[alerts.mandatory_flag].alert_id:
         if j not in sel:
             errs.append(f"mandatory alert {j} dropped")
+    by_case: dict[str, set] = {}
+    for r in res["assignments"]:
+        by_case.setdefault(r.get("case_id", r["alert_id"]), set()).add(r["analyst_id"])
+    for c, owners in by_case.items():
+        if len(owners) > 1:
+            errs.append(f"case {c} split across analysts or partly dropped")
+    # recompute each analyst's load independently of the solver's own summary
     cap = dict(zip(analysts.analyst_id, analysts.capacity_hours))
     eff = dict(zip(alerts.alert_id, alerts.effort_hours))
+    linked = {c["case_id"]: c for c in res.get("cases", [])}
     load: dict[str, float] = {}
-    for j, k in sel.items():
-        load[k] = load.get(k, 0.0) + eff[j]
+    for r in res["assignments"]:
+        if r["selected"] and r.get("case_id", r["alert_id"]) not in linked:
+            load[r["analyst_id"]] = load.get(r["analyst_id"], 0.0) + float(eff[r["alert_id"]])
+    for c in linked.values():
+        if c["analyst_id"]:
+            load[c["analyst_id"]] = load.get(c["analyst_id"], 0.0) + float(c["effort_hours"])
     for k, v in load.items():
-        if v > cap[k] + 1e-6:
-            errs.append(f"analyst {k} over capacity ({v} > {cap[k]})")
+        if v > cap[k] + 0.051:  # efforts are solved in tenths of an hour
+            errs.append(f"analyst {k} over capacity ({v:.2f} > {cap[k]})")
     return errs

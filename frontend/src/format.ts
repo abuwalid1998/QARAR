@@ -47,6 +47,7 @@ export const MODULE_LABEL: Record<string, { en: string; ar: string }> = {
   "M1.outage_reroute": { en: "Provider-outage rerouting", ar: "إعادة التوجيه عند انقطاع المزود" },
   "M2.allocation": { en: "Lending allocation", ar: "توزيع الإقراض" },
   "M3.triage": { en: "AML alert triage", ar: "فرز تنبيهات غسل الأموال" },
+  "M3.quality_backtest": { en: "Triage quality back-test", ar: "اختبار رجعي لجودة الفرز" },
   "M4.schedule": { en: "Inspection calendar", ar: "خطة التفتيش" },
   "STUDIO.credit_stress": { en: "Macro-to-credit stress", ar: "الضغط الكلي على الائتمان" },
   "STUDIO.deposit_run": { en: "Deposit run", ar: "سحب الودائع" },

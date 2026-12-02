@@ -25,6 +25,7 @@ MODULE_MODELS: dict[str, list[str]] = {
     "M1.outage_reroute": ["m1.reroute_lp", "studio.payment_des"],
     "M2.allocation": ["m2.pd_scorecard", "m2.lgd_model", "m2.allocation_milp"],
     "M3.triage": ["m3.aml_classifier", "m3.triage_cpsat"],
+    "M3.quality_backtest": ["m3.aml_classifier", "m3.triage_cpsat"],
     "M4.schedule": ["m4.risk_score", "m4.schedule_cpsat"],
     "STUDIO.credit_stress": ["studio.vasicek_mc"],
     "STUDIO.deposit_run": ["studio.deposit_run_mc"],

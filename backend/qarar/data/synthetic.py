@@ -238,6 +238,29 @@ def aml_alerts(n: int = 300, seed: int = 7) -> pd.DataFrame:
     return df
 
 
+def transaction_links(alerts: pd.DataFrame, seed: int = 7, ring_share: float = 0.12) -> pd.DataFrame:
+    """Customer-to-customer transaction links among alerted customers (graph features, BR-AML-06).
+
+    Mule-type alerts are wired into small rings of 2-4 customers, plus a few random counterparties, so a
+    realistic share of alerts belongs to a linked case.
+    """
+    rng = rng_for(seed, "links")
+    custs = alerts.customer_id.drop_duplicates().tolist()
+    mule = alerts[alerts.scenario_code.isin(["MULE-61", "WIR-21", "XBR-51"])].customer_id.drop_duplicates().tolist()
+    rng.shuffle(mule)
+    rows = []
+    i = 0
+    while i < len(mule) * ring_share * 3:
+        size = int(rng.integers(2, 5))
+        ring = mule[i:i + size]
+        rows += [(a, b) for a, b in zip(ring, ring[1:])]
+        i += size
+    for _ in range(int(len(custs) * 0.03)):
+        a, b = rng.choice(custs, 2, replace=False)
+        rows.append((a, b))
+    return pd.DataFrame(rows, columns=["customer_a", "customer_b"]).drop_duplicates()
+
+
 def analysts(n: int = 15, seed: int = 7) -> pd.DataFrame:
     rng = rng_for(seed, "analysts")
     all_skills = ["sanctions", "pep", "regulator_typology", "cash", "wire", "trade"]

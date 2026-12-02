@@ -80,6 +80,7 @@ MODULES = {
     "M1.outage_reroute": "Provider-outage rerouting (LP, min-cost flow) + Monte Carlo + DES",
     "M2.allocation": "Credit portfolio allocation (MILP) + efficient frontier",
     "M3.triage": "AML alert selection & analyst assignment (CP-SAT)",
+    "M3.quality_backtest": "AML triage quality back-test vs first-in-first-out (BR-AML-07)",
     "M4.schedule": "Risk-based inspection calendar (CP-SAT)",
     "STUDIO.credit_stress": "Macro-to-credit loss distribution (Vasicek Monte Carlo)",
     "STUDIO.deposit_run": "Deposit-run liquidity gap (Monte Carlo)",
@@ -87,7 +88,8 @@ MODULES = {
     "STUDIO.reverse_stress": "Reverse stress test (bisection)",
 }
 
-ModuleKey = Literal["M1.buffer", "M1.schedule", "M1.outage_reroute", "M2.allocation", "M3.triage", "M4.schedule",
+ModuleKey = Literal["M1.buffer", "M1.schedule", "M1.outage_reroute", "M2.allocation", "M3.triage", "M3.quality_backtest",
+                    "M4.schedule",
                     "STUDIO.credit_stress", "STUDIO.deposit_run", "STUDIO.contagion", "STUDIO.reverse_stress"]
 
 

@@ -76,6 +76,12 @@ FORM_SPECS: dict[str, list[dict]] = {
         F("n_analysts", "Analysts on shift", "المحللون المناوبون", 15, "parameters", min=1, max=300, step=1),
         F("capacity_multiplier", "Analyst-hours multiplier", "مضاعف ساعات المحللين", 1.0, min=0.1, max=10, step=0.1),
         F("horizon_hours", "Planning horizon (h)", "أفق التخطيط (ساعة)", 24, "parameters", min=1, max=168),
+        F("group_linked_alerts", "Group linked alerts into cases", "تجميع التنبيهات المترابطة في حالات", True, "parameters", "boolean"),
+    ],
+    "M3.quality_backtest": [
+        F("periods", "Periods to replay", "عدد الفترات المعاد تشغيلها", 8, "parameters", min=2, max=52, step=1),
+        F("n_alerts", "Alerts per period", "التنبيهات لكل فترة", 200, "parameters", min=20, max=5000, step=10),
+        F("n_analysts", "Analysts", "المحللون", 10, "parameters", min=1, max=300, step=1),
     ],
     "M4.schedule": [
         F("n_institutions", "Supervised institutions", "المؤسسات الخاضعة للرقابة", 60, "parameters", min=5, max=300, step=1),
@@ -316,13 +322,15 @@ def _m2(c: Ctx, inp: dict[str, Any]) -> dict[str, Any]:
 def _m3_inputs(c: Ctx) -> dict[str, Any]:
     an = syn.analysts(int(c.params["n_analysts"]), seed=7)
     an["capacity_hours"] = an["capacity_hours"] * float(c.params["capacity_multiplier"])
-    return {"alerts": syn.aml_alerts(int(c.params["n_alerts"]), seed=c.seed % 10_000), "analysts": an}
+    alerts = syn.aml_alerts(int(c.params["n_alerts"]), seed=c.seed % 10_000)
+    return {"alerts": alerts, "analysts": an, "links": syn.transaction_links(alerts, seed=c.seed % 10_000)}
 
 
 def _m3(c: Ctx, inp: dict[str, Any]) -> dict[str, Any]:
     al = f_aml.score(inp["alerts"])
     an = inp["analysts"]
-    r = m3.triage(al, an, horizon_h=float(c.params["horizon_hours"]), policy=c.policy, seed=c.seed % 1000)
+    links = inp.get("links") if c.params.get("group_linked_alerts", True) else None
+    r = m3.triage(al, an, horizon_h=float(c.params["horizon_hours"]), links=links, policy=c.policy, seed=c.seed % 1000)
     if "assignments" not in r:
         e = r["escalation"]
         return {"status": "infeasible",
@@ -343,11 +351,37 @@ def _m3(c: Ctx, inp: dict[str, Any]) -> dict[str, Any]:
                    f"{r['selected_mandatory']}/{r['capacity']['mandatory_alerts']}", ""),
                  K("exp_tp", "Expected true positives", "الحالات المشبوهة المتوقعة", r["expected_true_positives"], "", "higher"),
                  K("uplift", "Uplift vs FIFO", "التحسن مقارنة بالأسبقية", r["uplift_expected_true_positives_pct"], "%", "higher"),
-                 K("escalations", "SLA escalations", "تصعيدات اتفاقية مستوى الخدمة", len(r["sla_escalations"]), "", "lower")],
+                 K("escalations", "SLA escalations", "تصعيدات اتفاقية مستوى الخدمة", len(r["sla_escalations"]), "", "lower"),
+                 K("linked_cases", "Linked cases", "الحالات المترابطة", r["linked_cases"], "")],
         "results": r,
         "binding_constraints": r["binding_constraints"],
         "invariants": _ok(errs),
         "recommendation": {"title": f"AML work queue: {r['selected_count']} alerts across {len(an)} analysts"},
+    }
+
+
+def _m3_quality(c: Ctx, inp: dict[str, Any]) -> dict[str, Any]:
+    from ..optimize import m3_quality
+
+    p = c.params
+    r = m3_quality.backtest(periods=int(p["periods"]), n_alerts=int(p["n_alerts"]), n_analysts=int(p["n_analysts"]),
+                            seed=c.seed % 997 + 1)
+    o, f = r["summary"]["optimizer"], r["summary"]["fifo"]
+    up = r["summary"]["confirmed_coverage_uplift_pct"] or 0.0
+    errs = [f"period {x['period']}: a mandatory alert was not worked" for x in r["periods"]
+            if x.get("status") == "ok" and x["optimizer"]["mandatory_coverage"] < 1.0]
+    return {
+        "headline": {"en": f"Back-test over {p['periods']} periods: {100 * o['confirmed_coverage']:.0f}% of confirmed suspicious "
+                           f"alerts worked in SLA vs {100 * f['confirmed_coverage']:.0f}% first-in-first-out ({up:+.0f}%; target +25%)",
+                     "ar": f"اختبار رجعي على {p['periods']} فترات: عولجت {100 * o['confirmed_coverage']:.0f}% من التنبيهات المشبوهة المؤكدة "
+                           f"ضمن المهلة مقابل {100 * f['confirmed_coverage']:.0f}% بالأسبقية ({up:+.0f}%؛ الهدف +25%)"},
+        "kpis": [K("coverage_uplift", "Confirmed coverage uplift vs FIFO", "تحسن تغطية الحالات المؤكدة", up, "%", "higher"),
+                 K("hit_rate", "Hit rate (optimizer)", "معدل الإصابة (المحسِّن)", 100 * o["hit_rate"], "%", "higher"),
+                 K("hit_rate_fifo", "Hit rate (FIFO)", "معدل الإصابة (الأسبقية)", 100 * f["hit_rate"], "%"),
+                 K("fp_rate", "False-positive rate (optimizer)", "معدل الإنذارات الكاذبة (المحسِّن)", 100 * o["false_positive_rate"], "%", "lower"),
+                 K("sla_breaches", "SLA breaches (optimizer / FIFO)", "تجاوزات المهلة (المحسِّن / الأسبقية)",
+                   f"{o['sla_breaches']} / {f['sla_breaches']}", "")],
+        "results": r, "binding_constraints": [], "invariants": _ok(errs),
     }
 
 
@@ -484,6 +518,7 @@ HANDLERS: dict[str, ModuleHandler] = {
     "M1.outage_reroute": ModuleHandler(_m1_reroute_inputs, _m1_reroute),
     "M2.allocation": ModuleHandler(_m2_inputs, _m2, "loan_application", "applications"),
     "M3.triage": ModuleHandler(_m3_inputs, _m3, "aml_alert", "alerts"),
+    "M3.quality_backtest": ModuleHandler(lambda c: {}, _m3_quality),
     "M4.schedule": ModuleHandler(_m4_inputs, _m4, "prudential_indicator", "institutions"),
     "STUDIO.credit_stress": ModuleHandler(_system_inputs, _studio_credit),
     "STUDIO.deposit_run": ModuleHandler(_system_inputs, _studio_deposit),

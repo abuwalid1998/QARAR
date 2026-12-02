@@ -191,6 +191,20 @@ export function ModuleCharts({ run }: { run: RunResults }) {
               ],
             }} />
           </div>
+          {r.cases?.length > 0 && (
+            <div className="sheet">
+              <h2>{L(lang, `Linked cases: ${r.linked_alerts} alerts grouped into ${r.linked_cases} cases`,
+                `الحالات المترابطة: ${r.linked_alerts} تنبيهًا في ${r.linked_cases} حالة`)}</h2>
+              <DataTable rows={[...r.cases].sort((a: any, b: any) => b.expected_value - a.expected_value)} max={25} cols={[
+                { key: "case_id", label: L(lang, "Case", "الحالة") },
+                { key: "n", label: L(lang, "Alerts", "التنبيهات"), num: true, render: (x: any) => x.alerts.length },
+                { key: "customers", label: L(lang, "Linked customers", "العملاء المترابطون"), render: (x: any) => x.customers.join(", ") },
+                { key: "effort_hours", label: L(lang, "Effort (h)", "الجهد (ساعة)"), num: true },
+                { key: "expected_value", label: L(lang, "Exp. value", "القيمة المتوقعة"), num: true },
+                { key: "analyst_id", label: L(lang, "Analyst", "المحلل"), render: (x: any) => x.analyst_id ?? L(lang, "not this period", "ليس في هذه الفترة") },
+              ]} />
+            </div>
+          )}
           <div className="sheet">
             <h2>{L(lang, "Work queue (mandatory first, then by expected value)", "قائمة العمل (الإلزامية أولًا ثم حسب القيمة المتوقعة)")}</h2>
             <DataTable rows={r.assignments.filter((a: any) => a.selected)} cols={[
@@ -200,6 +214,46 @@ export function ModuleCharts({ run }: { run: RunResults }) {
               { key: "sla_hours_left", label: L(lang, "SLA h left", "ساعات متبقية"), num: true },
               { key: "why", label: L(lang, "Top features (SHAP)", "أهم الخصائص (SHAP)"), render: (x: any) => (x.reason_codes || []).map((c: any) => c.feature).join(", ") },
             ]} max={80} />
+          </div>
+        </div>
+      );
+    }
+    case "M3.quality_backtest": {
+      const ok = r.periods.filter((p: any) => p.status === "ok");
+      const xs = ok.map((p: any) => `P${p.period}`);
+      const line = (who: string, k: string, name: string, dashed = false) => ({ name, type: "line", data: ok.map((p: any) => +(100 * p[who][k]).toFixed(1)),
+        lineStyle: dashed ? { type: "dashed" } : { width: 3 }, symbolSize: 6 });
+      return (
+        <div className="stack">
+          <div className="grid-even">
+            <div className="sheet">
+              <h2>{L(lang, "Confirmed suspicious alerts worked within SLA (%)", "التنبيهات المشبوهة المؤكدة المعالجة ضمن المهلة (%)")}</h2>
+              <Chart option={{ xAxis: { type: "category", data: xs }, yAxis: { type: "value", max: 100 },
+                series: [line("optimizer", "confirmed_coverage", L(lang, "Optimizer", "المحسِّن")), line("fifo", "confirmed_coverage", L(lang, "FIFO", "الأسبقية"), true)] }} />
+            </div>
+            <div className="sheet">
+              <h2>{L(lang, "Hit rate of investigated alerts (%)", "معدل الإصابة في التنبيهات المعالجة (%)")}</h2>
+              <Chart option={{ xAxis: { type: "category", data: xs }, yAxis: { type: "value" },
+                series: [line("optimizer", "hit_rate", L(lang, "Optimizer", "المحسِّن")), line("fifo", "hit_rate", L(lang, "FIFO", "الأسبقية"), true)] }} />
+            </div>
+          </div>
+          <div className="sheet">
+            <h2>{L(lang, "Per period", "لكل فترة")}</h2>
+            <DataTable rows={ok.map((p: any) => ({ period: p.period, confirmed_total: p.confirmed_total,
+              o_cov: 100 * p.optimizer.confirmed_coverage, f_cov: 100 * p.fifo.confirmed_coverage, o_sla: p.optimizer.sla_breaches,
+              f_sla: p.fifo.sla_breaches, o_m: 100 * p.optimizer.mandatory_coverage, f_m: 100 * p.fifo.mandatory_coverage }))} cols={[
+              { key: "period", label: L(lang, "Period", "الفترة") },
+              { key: "confirmed_total", label: L(lang, "Confirmed", "المؤكدة"), num: true },
+              { key: "o_cov", label: L(lang, "Coverage % (opt.)", "التغطية % (المحسِّن)"), num: true },
+              { key: "f_cov", label: L(lang, "Coverage % (FIFO)", "التغطية % (الأسبقية)"), num: true },
+              { key: "o_sla", label: L(lang, "SLA breaches (opt.)", "تجاوزات (المحسِّن)"), num: true },
+              { key: "f_sla", label: L(lang, "SLA breaches (FIFO)", "تجاوزات (الأسبقية)"), num: true },
+              { key: "o_m", label: L(lang, "Mandatory % (opt.)", "الإلزامية % (المحسِّن)"), num: true },
+              { key: "f_m", label: L(lang, "Mandatory % (FIFO)", "الإلزامية % (الأسبقية)"), num: true },
+            ]} />
+            <p className="muted small" style={{ marginTop: 8 }}>{L(lang,
+              "Synthetic periods with outcomes drawn from the same latent risk as the features. On client data, periods are rolling windows of closed alerts.",
+              "فترات اصطناعية بنتائج مأخوذة من نفس المخاطر الكامنة للخصائص. على بيانات العميل، تكون الفترات نوافذ متحركة من التنبيهات المغلقة.")}</p>
           </div>
         </div>
       );

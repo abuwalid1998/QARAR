@@ -153,3 +153,33 @@ def test_vasicek_downturn_raises_pd():
 def test_reverse_stress_bisection_finds_threshold():
     r = sim.reverse_stress(lambda s: s ** 2, threshold=4.0, lo=0.0, hi=10.0, tol=1e-6)
     assert r["breaking_shock"] == pytest.approx(2.0, abs=1e-5)
+
+
+def test_linked_alerts_form_one_case_worked_by_one_analyst():
+    al = _alerts(mandatory=(False, False, False), effort=(1.0, 1.0, 1.0))
+    al["customer_id"] = ["C1", "C2", "C3"]
+    links = pd.DataFrame({"customer_a": ["C2"], "customer_b": ["C3"]})
+    an = pd.DataFrame({"analyst_id": ["K1", "K2"], "skills": [["sanctions", "wire"]] * 2, "languages": [["ar"]] * 2,
+                       "capacity_hours": [8.0, 8.0], "conflicts": [[], []]})
+    r = m3.triage(al, an, links=links, case_efficiency=0.5)
+    assert r["linked_cases"] == 1 and r["cases"][0]["alerts"] == ["J2", "J3"]
+    assert r["cases"][0]["effort_hours"] == pytest.approx(1.0)  # 2 h of alerts x 0.5 shared-review efficiency
+    rows = {a["alert_id"]: a for a in r["assignments"]}
+    assert rows["J2"]["analyst_id"] == rows["J3"]["analyst_id"] is not None
+    assert m3.check_invariants(r, al, an) == []
+
+
+def test_case_conflict_applies_to_every_member():
+    al = _alerts(mandatory=(False, False, False))
+    al["customer_id"] = ["C1", "C2", "C3"]
+    links = pd.DataFrame({"customer_a": ["C2"], "customer_b": ["C3"]})
+    an = pd.DataFrame({"analyst_id": ["K1", "K2"], "skills": [["sanctions", "wire"]] * 2, "languages": [["ar"]] * 2,
+                       "capacity_hours": [8.0, 8.0], "conflicts": [["C3"], []]})
+    r = m3.triage(al, an, links=links)
+    assert next(c for c in r["cases"])["analyst_id"] == "K2"  # K1 is conflicted with C3, so cannot take the C2-C3 case
+
+
+def test_large_rings_split_to_fit_an_analyst():
+    al = pd.DataFrame({"alert_id": [f"A{i}" for i in range(6)], "customer_id": ["C0"] * 6, "effort_hours": [3.0] * 6})
+    cases = m3.build_cases(al, None, max_case_hours=7.0, efficiency=1.0)
+    assert all(len(m) <= 2 for m in cases.values()) and sum(len(m) for m in cases.values()) == 6
