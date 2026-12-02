@@ -92,6 +92,10 @@ def create_run(s: Session, p: Principal, body: RunIn) -> Run:
         sc = _resolve_scenario(s, pr.scenario_ref)
         if sc.status == "draft" and sc.owner != p.username:
             raise forbidden("Draft scenarios can only be run by their owner until confirmed")
+    from ..scenarios.schema import modules_for
+    edition = get_settings().edition
+    if pr.module not in modules_for(edition):
+        raise forbidden(f"Module {pr.module} is not part of the {edition} edition")
     versions = registry.production_versions(s, pr.module)  # GOV-04: validated models only
     settings = get_settings()
     tl = body.time_limit_s or (settings.batch_time_limit_s if body.mode == "batch" else settings.interactive_time_limit_s)

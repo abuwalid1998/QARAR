@@ -78,6 +78,7 @@ MODULES = {
     "M1.buffer": "Minimum intraday liquidity buffer (Monte Carlo + BCBS 248)",
     "M1.schedule": "Payment release scheduling (MILP)",
     "M1.outage_reroute": "Provider-outage rerouting (LP, min-cost flow) + Monte Carlo + DES",
+    "M1.system_heatmap": "System-wide intraday liquidity heat map across participants (Regulator Edition)",
     "M2.allocation": "Credit portfolio allocation (MILP) + efficient frontier",
     "M3.triage": "AML alert selection & analyst assignment (CP-SAT)",
     "M3.quality_backtest": "AML triage quality back-test vs first-in-first-out (BR-AML-07)",
@@ -88,7 +89,7 @@ MODULES = {
     "STUDIO.reverse_stress": "Reverse stress test (bisection)",
 }
 
-ModuleKey = Literal["M1.buffer", "M1.schedule", "M1.outage_reroute", "M2.allocation", "M3.triage", "M3.quality_backtest",
+ModuleKey = Literal["M1.buffer", "M1.schedule", "M1.outage_reroute", "M1.system_heatmap", "M2.allocation", "M3.triage", "M3.quality_backtest",
                     "M4.schedule",
                     "STUDIO.credit_stress", "STUDIO.deposit_run", "STUDIO.contagion", "STUDIO.reverse_stress"]
 
@@ -109,6 +110,18 @@ class RunIn(BaseModel):
     monte_carlo_paths: int = Field(10_000, ge=100, le=200_000)
     seed: int = 20261202
     shadow: bool = Field(False, description="Run challenger models in shadow; never shown as a recommendation")
+
+
+# Editions (BRD section 4): which modules each edition licenses. "all" is the development build.
+EDITION_EXCLUDES: dict[str, set[str]] = {
+    "regulator": {"M2.allocation"},
+    "bank": {"M4.schedule", "M1.system_heatmap"},
+    "all": set(),
+}
+
+
+def modules_for(edition: str) -> list[str]:
+    return [m for m in MODULES if m not in EDITION_EXCLUDES.get(edition, set())]
 
 
 def parse_scenario_ref(ref: str) -> tuple[str, int | None]:

@@ -45,6 +45,7 @@ export const MODULE_LABEL: Record<string, { en: string; ar: string }> = {
   "M1.buffer": { en: "Intraday liquidity buffer", ar: "احتياطي السيولة خلال اليوم" },
   "M1.schedule": { en: "Payment release schedule", ar: "جدولة إطلاق المدفوعات" },
   "M1.outage_reroute": { en: "Provider-outage rerouting", ar: "إعادة التوجيه عند انقطاع المزود" },
+  "M1.system_heatmap": { en: "System liquidity heat map", ar: "خريطة حرارية لسيولة النظام" },
   "M2.allocation": { en: "Lending allocation", ar: "توزيع الإقراض" },
   "M3.triage": { en: "AML alert triage", ar: "فرز تنبيهات غسل الأموال" },
   "M3.quality_backtest": { en: "Triage quality back-test", ar: "اختبار رجعي لجودة الفرز" },

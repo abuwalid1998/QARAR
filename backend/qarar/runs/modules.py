@@ -44,6 +44,13 @@ FORM_SPECS: dict[str, list[dict]] = {
         F("rule_based_buffer", "Current rule-based buffer (USD m)", "الاحتياطي الحالي القائم على القواعد (مليون دولار)", 25.0, "parameters", min=0),
         F("forecast_model", "Forecast model", "نموذج التنبؤ", "lgbm_quantile", "parameters", "select",
           options=["lgbm_quantile", "seasonal_naive"]),
+        F("bucket_minutes", "Time bucket (minutes)", "الفترة الزمنية (دقيقة)", 60, "parameters", "select", options=[60, 30, 15]),
+        F("horizon_days", "Horizon (business days)", "الأفق (أيام عمل)", 1, "parameters", min=1, max=5, step=1),
+    ],
+    "M1.system_heatmap": [
+        F("n_participants", "Participants", "المشاركون", 25, "parameters", min=2, max=100, step=1),
+        F("quantile", "Usage quantile (%)", "شريحة الاستخدام (%)", 95, "parameters", min=50, max=99.9, step=0.1),
+        F("alpha", "Max acceptable breach probability", "أقصى احتمال تجاوز مقبول", 0.01, min=0.0001, max=0.2, step=0.001),
     ],
     "M1.schedule": [
         F("institution_id", "Participant", "المشارك", "BANK01", "parameters", "text"),
@@ -144,7 +151,9 @@ def _m1_buffer_inputs(c: Ctx) -> dict[str, Any]:
 def _m1_buffer(c: Ctx, inp: dict[str, Any]) -> dict[str, Any]:
     p = c.params
     model = "seasonal_naive" if c.shadow else p["forecast_model"]
-    fc = f_liq.forecast_participant(p["institution_id"], seed=7, model=model)
+    buckets = 1440 // int(p.get("bucket_minutes", 60))
+    fc = f_liq.forecast_participant(p["institution_id"], seed=7, model=model, buckets=buckets,
+                                    horizon_days=int(p.get("horizon_days", 1)))
     spike = c.shock("payment_spike")
     run = c.shock("deposit_run")
     vol = (spike or {}).get("volume_multiplier", 1.0)
@@ -158,6 +167,10 @@ def _m1_buffer(c: Ctx, inp: dict[str, Any]) -> dict[str, Any]:
     # back-test style check of the rule-based buffer on the same paths
     L = np.maximum(np.max(-paths, axis=1), 0)
     saving = rule - b["buffer"]
+    daily = [{"date": fc.by_day[0]["date"], "buffer": b["buffer"], "p99_need": b["peak_need_percentiles"]["P99"]}]
+    for i in range(1, len(fc.by_day)):  # BR-LPR-01: buffers for the following business days
+        bi = m1.minimum_buffer(f_liq.sample_ncp_paths(fc.day(i), c.paths, c.seed + i, volume_shock=vol), float(p["alpha"]))
+        daily.append({"date": fc.by_day[i]["date"], "buffer": bi["buffer"], "p99_need": bi["peak_need_percentiles"]["P99"]})
     return {
         "headline": {"en": f"Hold {b['buffer']:.2f}m: settlement-failure probability ≤ {p['alpha']:.2%}",
                      "ar": f"الاحتفاظ بـ {b['buffer']:.2f} مليون: احتمال فشل التسوية ≤ {p['alpha']:.2%}"},
@@ -166,14 +179,74 @@ def _m1_buffer(c: Ctx, inp: dict[str, Any]) -> dict[str, Any]:
                  K("saving_pct", "Buffer change vs rule", "التغير مقارنة بالقاعدة", -100 * saving / rule if rule else 0, "%", "lower"),
                  K("rule_breach_prob", "Breach probability at rule buffer", "احتمال التجاوز عند احتياطي القاعدة",
                    float((L > rule).mean()), "prob", "lower"),
-                 K("p99_need", "P99 peak liquidity need", "ذروة الحاجة للسيولة P99", b["peak_need_percentiles"]["P99"], "USD m")],
-        "results": {"buffer": b, "forecast": fc.to_dict(), "bcbs248": bcbs, "volume_shock": vol,
+                 K("p99_need", "P99 peak liquidity need", "ذروة الحاجة للسيولة P99", b["peak_need_percentiles"]["P99"], "USD m")]
+        + ([K("max_buffer_horizon", f"Largest buffer, next {len(daily)} business days", f"أكبر احتياطي خلال {len(daily)} أيام عمل",
+              max(d["buffer"] for d in daily), "USD m")] if len(daily) > 1 else []),
+        "results": {"buffer": b, "forecast": fc.to_dict(), "bcbs248": bcbs, "volume_shock": vol, "daily_buffers": daily,
+                    "bucket_minutes": fc.bucket_minutes,
                     "ncp_fan": {q: np.round(np.percentile(paths, q, axis=0), 3).tolist() for q in (1, 5, 50, 95, 99)}},
         "binding_constraints": [{"family": "settlement-failure probability", "limit": p["alpha"],
                                  "detail": "Buffer is the (1-α) quantile of peak liquidity need"}],
         "invariants": _ok([] if b["breach_probability"] <= float(p["alpha"]) + 1e-12 else ["breach probability above α"]),
         "recommendation": {"title": f"Intraday buffer for {p['institution_id']}: {b['buffer']:.2f}m"},
     }
+
+
+def _m1_heatmap(c: Ctx, inp: dict[str, Any]) -> dict[str, Any]:
+    """BR-LPR-07 (Regulator Edition): system-wide intraday liquidity heat map across participants.
+
+    Each participant's paths share one common factor, so a busy day is busy for everyone and the system
+    view reflects correlated stress. Heat = quantile of intraday liquidity usage / available liquidity.
+    """
+    p = c.params
+    n = int(p["n_participants"])
+    q = float(p["quantile"])
+    alpha = float(p["alpha"])
+    paths_n = max(500, min(c.paths, 4000))
+    spike = c.shock("payment_spike")
+    vol = (spike or {}).get("volume_multiplier", 1.0)
+    common = np.random.default_rng(c.seed).standard_normal(paths_n)
+    avail = inp["available"].set_index("institution_id").available
+    rows, sys_usage = [], None
+    for i in range(n):
+        iid = f"BANK{i + 1:02d}"
+        fc = f_liq.forecast_participant(iid, seed=7, n_participants=n)
+        ncp = f_liq.sample_ncp_paths(fc, paths_n, c.seed + 1000 + i, volume_shock=vol, common=common)
+        usage = np.maximum(-ncp, 0.0)
+        sys_usage = usage if sys_usage is None else sys_usage + usage
+        uq = np.percentile(usage, q, axis=0)
+        a = float(avail[iid])
+        breach = float((usage.max(axis=1) > a).mean())
+        rows.append({"institution_id": iid, "available": round(a, 3), "peak_usage_q": round(float(uq.max()), 3),
+                     "peak_bucket": int(uq.argmax()), "breach_probability": round(breach, 5),
+                     "heat": np.round(uq / a, 4).tolist(), "at_risk": breach > alpha})
+    rows.sort(key=lambda r: -max(r["heat"]))
+    sys_q = np.percentile(sys_usage, q, axis=0)
+    at_risk = [r for r in rows if r["at_risk"]]
+    peak_t = int(sys_q.argmax())
+    return {
+        "headline": {"en": f"{len(at_risk)} of {n} participants exceed their available intraday liquidity with probability above "
+                           f"{alpha:.1%}; system usage peaks at {peak_t:02d}:00",
+                     "ar": f"{len(at_risk)} من {n} مشاركًا يتجاوزون السيولة المتاحة خلال اليوم باحتمال يفوق {alpha:.1%}؛ "
+                           f"ذروة استخدام النظام عند الساعة {peak_t:02d}:00"},
+        "kpis": [K("at_risk", "Participants at risk", "مشاركون معرضون للخطر", len(at_risk), "", "lower"),
+                 K("system_peak", f"System P{q:g} usage at peak", f"استخدام النظام P{q:g} عند الذروة", float(sys_q.max()), "USD m"),
+                 K("system_available", "System available liquidity", "السيولة المتاحة للنظام", float(avail.iloc[:n].sum()), "USD m"),
+                 K("peak_hour", "Peak hour", "ساعة الذروة", f"{peak_t:02d}:00", "")],
+        "results": {"participants": rows, "system_usage_q": np.round(sys_q, 3).tolist(), "quantile": q, "paths": paths_n,
+                    "volume_shock": vol},
+        "binding_constraints": [], "invariants": _ok([]),
+        "recommendation": {"title": f"System liquidity watch-list: {len(at_risk)} participants at risk"},
+    }
+
+
+def _m1_heatmap_inputs(c: Ctx) -> dict[str, Any]:
+    n = int(c.params["n_participants"])
+    hist = f_liq._history(7, n, 24)
+    daily_out = hist.groupby("institution_id").outflow.sum() / hist.date.nunique()
+    rng = syn.rng_for(7, "available")
+    avail = (daily_out * 0.32 * rng.uniform(0.7, 1.5, len(daily_out))).round(3)
+    return {"available": avail.rename("available").reset_index()}
 
 
 def _m1_schedule_inputs(c: Ctx) -> dict[str, Any]:
@@ -333,11 +406,21 @@ def _m3(c: Ctx, inp: dict[str, Any]) -> dict[str, Any]:
     r = m3.triage(al, an, horizon_h=float(c.params["horizon_hours"]), links=links, policy=c.policy, seed=c.seed % 1000)
     if "assignments" not in r:
         e = r["escalation"]
-        return {"status": "infeasible",
-                "headline": {"en": f"Escalation: mandatory alerts need {e['mandatory_hours']}h but only {e['capacity_hours']}h "
-                                   f"available (shortfall {e['shortfall_hours']}h). No mandatory alert was dropped.",
-                             "ar": f"تصعيد: التنبيهات الإلزامية تحتاج {e['mandatory_hours']} ساعة والمتاح {e['capacity_hours']} ساعة "
-                                   f"(عجز {e['shortfall_hours']} ساعة). لم يتم إسقاط أي تنبيه إلزامي."},
+        if e["shortfall_hours"] > 0:
+            hl = {"en": f"Escalation: mandatory alerts need {e['mandatory_hours']}h but only {e['capacity_hours']}h "
+                        f"available (shortfall {e['shortfall_hours']}h). No mandatory alert was dropped.",
+                  "ar": f"تصعيد: التنبيهات الإلزامية تحتاج {e['mandatory_hours']} ساعة والمتاح {e['capacity_hours']} ساعة "
+                        f"(عجز {e['shortfall_hours']} ساعة). لم يتم إسقاط أي تنبيه إلزامي."}
+        elif e["mandatory_without_eligible_analyst"]:
+            ids = ", ".join(e["mandatory_without_eligible_analyst"][:5])
+            hl = {"en": f"Escalation: no analyst on shift has the skills, languages and independence for mandatory alert(s) {ids}. "
+                        "No mandatory alert was dropped; assign a qualified analyst.",
+                  "ar": f"تصعيد: لا يوجد محلل مناوب يملك المهارات واللغات والاستقلالية للتنبيهات الإلزامية {ids}. "
+                        "لم يتم إسقاط أي تنبيه إلزامي؛ عيّن محللًا مؤهلًا."}
+        else:
+            hl = {"en": "Escalation: mandatory alerts cannot all be fitted into individual analysts' hours. No mandatory alert was dropped.",
+                  "ar": "تصعيد: تعذر توزيع جميع التنبيهات الإلزامية على ساعات المحللين. لم يتم إسقاط أي تنبيه إلزامي."}
+        return {"status": "infeasible", "headline": hl,
                 "kpis": [K("shortfall", "Analyst-hour shortfall", "عجز ساعات المحللين", e["shortfall_hours"], "h")],
                 "results": r, "binding_constraints": [], "invariants": _ok([])}
     errs = m3.check_invariants(r, al, an)
@@ -515,6 +598,7 @@ def _studio_reverse(c: Ctx, inp: dict[str, Any]) -> dict[str, Any]:
 HANDLERS: dict[str, ModuleHandler] = {
     "M1.buffer": ModuleHandler(_m1_buffer_inputs, _m1_buffer),
     "M1.schedule": ModuleHandler(_m1_schedule_inputs, _m1_schedule),
+    "M1.system_heatmap": ModuleHandler(_m1_heatmap_inputs, _m1_heatmap),
     "M1.outage_reroute": ModuleHandler(_m1_reroute_inputs, _m1_reroute),
     "M2.allocation": ModuleHandler(_m2_inputs, _m2, "loan_application", "applications"),
     "M3.triage": ModuleHandler(_m3_inputs, _m3, "aml_alert", "alerts"),

@@ -15,7 +15,7 @@ def _env(name: str, default: str) -> str:
 @dataclass(frozen=True)
 class Settings:
     database_url: str = field(default_factory=lambda: _env("DATABASE_URL", "sqlite:///./var/qarar.db"))
-    edition: str = field(default_factory=lambda: _env("EDITION", "regulator"))  # regulator | bank
+    edition: str = field(default_factory=lambda: _env("EDITION", "all"))  # regulator | bank | all (development build)
     auth_mode: str = field(default_factory=lambda: _env("AUTH_MODE", "dev"))  # dev | oidc
     snapshot_dir: Path = field(default_factory=lambda: Path(_env("SNAPSHOT_DIR", "./var/snapshots")))
     pseudonym_key: str = field(default_factory=lambda: _env("PSEUDONYM_KEY", "dev-only-change-me"))

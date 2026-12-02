@@ -2,7 +2,7 @@ import i18n from "i18next";
 import { initReactI18next } from "react-i18next";
 
 const en = {
-  app: { name: "QARAR", tagline: "Predict. Optimize. Decide.", edition_regulator: "Regulator Edition", edition_bank: "Bank Edition" },
+  app: { name: "QARAR", tagline: "Predict. Optimize. Decide.", edition_regulator: "Regulator Edition", edition_bank: "Bank Edition", edition_all: "Development build: all modules" },
   nav: {
     overview: "Overview", liquidity: "Liquidity & payments", credit: "Credit portfolio", aml: "AML triage",
     supervision: "Supervision planning", studio: "Scenario studio", approvals: "Approvals", assistant: "Assistant",
@@ -71,7 +71,7 @@ const en = {
 };
 
 const ar: typeof en = {
-  app: { name: "قرار", tagline: "تنبّأ. حسِّن. قرِّر.", edition_regulator: "إصدار الجهة الرقابية", edition_bank: "إصدار البنوك" },
+  app: { name: "قرار", tagline: "تنبّأ. حسِّن. قرِّر.", edition_regulator: "إصدار الجهة الرقابية", edition_bank: "إصدار البنوك", edition_all: "نسخة التطوير: جميع الوحدات" },
   nav: {
     overview: "نظرة عامة", liquidity: "السيولة والمدفوعات", credit: "المحفظة الائتمانية", aml: "فرز تنبيهات غسل الأموال",
     supervision: "تخطيط الرقابة", studio: "استوديو السيناريوهات", approvals: "الموافقات", assistant: "المساعد",

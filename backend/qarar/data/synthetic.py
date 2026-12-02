@@ -75,10 +75,14 @@ def channels(seed: int = 7) -> pd.DataFrame:
 
 
 def intraday_flow_history(n_participants: int = 5, days: int = 60, buckets: int = 24, seed: int = 7) -> pd.DataFrame:
-    """Hourly inflow/outflow history per participant with weekday, salary-day and intraday seasonality."""
+    """Inflow/outflow history per participant with weekday, salary-day and intraday seasonality.
+
+    ``buckets`` per day: 24 = hourly, 48 = 30-minute, 96 = 15-minute (BR-LPR-01). Finer buckets are noisier.
+    """
     rng = rng_for(seed, "flows")
     start = date(2026, 1, 4)
-    hours = np.arange(buckets)
+    hours = np.arange(buckets) * 24.0 / buckets
+    noise = 0.18 * np.sqrt(buckets / 24)
     shape_out = np.exp(-0.5 * ((hours - 10) / 2.5) ** 2) + 0.6 * np.exp(-0.5 * ((hours - 15) / 1.8) ** 2) + 0.05
     shape_in = np.exp(-0.5 * ((hours - 12) / 3.0) ** 2) + 0.5 * np.exp(-0.5 * ((hours - 16) / 2.0) ** 2) + 0.05
     rows = []
@@ -89,10 +93,10 @@ def intraday_flow_history(n_participants: int = 5, days: int = 60, buckets: int 
             dow = day.weekday()
             salary = 1.0 if day.day in (1, 2, 28, 29, 30) else 0.0
             level = scale * (1.0 + 0.25 * salary - 0.15 * (dow == 4)) * rng.lognormal(0, 0.08)
-            out = level * shape_out / shape_out.sum() * rng.lognormal(0, 0.18, buckets)
-            inn = level * shape_in / shape_in.sum() * rng.lognormal(0, 0.18, buckets)
-            for h in hours:
-                rows.append((f"BANK{p + 1:02d}", day.isoformat(), int(h), dow, salary, float(inn[h]), float(out[h])))
+            out = level * shape_out / shape_out.sum() * rng.lognormal(0, noise, buckets)
+            inn = level * shape_in / shape_in.sum() * rng.lognormal(0, noise, buckets)
+            for b in range(buckets):
+                rows.append((f"BANK{p + 1:02d}", day.isoformat(), b, dow, salary, float(inn[b]), float(out[b])))
     return pd.DataFrame(rows, columns=["institution_id", "date", "bucket", "dow", "salary_day", "inflow", "outflow"])
 
 

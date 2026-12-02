@@ -32,8 +32,9 @@ export default function App() {
     }).catch(() => setMeta(null));
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const allowed = (m: string) => !meta?.edition_modules || meta.edition_modules.includes(m);
   const switchUser = (u: string) => { setCurrentUser(u); setUser(u); window.location.reload(); };
-  const edition = meta?.edition === "bank" ? t("app.edition_bank") : t("app.edition_regulator");
+  const edition = meta?.edition === "bank" ? t("app.edition_bank") : meta?.edition === "regulator" ? t("app.edition_regulator") : t("app.edition_all");
 
   return (
     <div className="shell">
@@ -50,9 +51,9 @@ export default function App() {
           <NavLink to="/" end>{t("nav.overview")}</NavLink>
           <div className="group">{i18n.language === "ar" ? "وحدات القرار" : "Decision modules"}</div>
           <NavLink to="/liquidity">{t("nav.liquidity")}</NavLink>
-          <NavLink to="/credit">{t("nav.credit")}</NavLink>
+          {allowed("M2.allocation") && <NavLink to="/credit">{t("nav.credit")}</NavLink>}
           <NavLink to="/aml">{t("nav.aml")}</NavLink>
-          <NavLink to="/supervision">{t("nav.supervision")}</NavLink>
+          {allowed("M4.schedule") && <NavLink to="/supervision">{t("nav.supervision")}</NavLink>}
           <NavLink to="/studio">{t("nav.studio")}</NavLink>
           <div className="group">{i18n.language === "ar" ? "الحوكمة" : "Governance"}</div>
           <NavLink to="/approvals">{t("nav.approvals")}</NavLink>
@@ -94,7 +95,7 @@ export default function App() {
         ) : (
           <Routes>
             <Route path="/" element={<Overview />} />
-            <Route path="/liquidity" element={<ModulePage meta={meta} section="liquidity" modules={["M1.outage_reroute", "M1.buffer", "M1.schedule"]} />} />
+            <Route path="/liquidity" element={<ModulePage meta={meta} section="liquidity" modules={["M1.outage_reroute", "M1.system_heatmap", "M1.buffer", "M1.schedule"].filter(allowed)} />} />
             <Route path="/credit" element={<ModulePage meta={meta} section="credit" modules={["M2.allocation"]} />} />
             <Route path="/aml" element={<ModulePage meta={meta} section="aml" modules={["M3.triage", "M3.quality_backtest"]} />} />
             <Route path="/supervision" element={<ModulePage meta={meta} section="supervision" modules={["M4.schedule"]} />} />

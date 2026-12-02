@@ -183,3 +183,17 @@ def test_large_rings_split_to_fit_an_analyst():
     al = pd.DataFrame({"alert_id": [f"A{i}" for i in range(6)], "customer_id": ["C0"] * 6, "effort_hours": [3.0] * 6})
     cases = m3.build_cases(al, None, max_case_hours=7.0, efficiency=1.0)
     assert all(len(m) <= 2 for m in cases.values()) and sum(len(m) for m in cases.values()) == 6
+
+
+def test_mandatory_alert_in_unstaffable_case_is_still_worked():
+    """Regression: grouping a mandatory alert with an alert nobody can co-handle must not make it infeasible."""
+    al = _alerts(mandatory=(True, False, False))
+    al["customer_id"] = ["C1", "C2", "C3"]
+    al["language"] = ["ar", "en", "ar"]  # the linked C1-C2 case would need an Arabic- and English-speaking analyst
+    links = pd.DataFrame({"customer_a": ["C1"], "customer_b": ["C2"]})
+    an = pd.DataFrame({"analyst_id": ["K1"], "skills": [["sanctions", "wire"]], "languages": [["ar"]],
+                       "capacity_hours": [8.0], "conflicts": [[]]})
+    r = m3.triage(al, an, links=links)
+    assert r["solve"]["status"] == "optimal"
+    assert next(a for a in r["assignments"] if a["alert_id"] == "J1")["analyst_id"] == "K1"
+    assert m3.check_invariants(r, al, an) == []

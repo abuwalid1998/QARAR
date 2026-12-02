@@ -18,7 +18,7 @@ export type FormField = {
   min?: number; max?: number; step?: number; options?: string[]; readonly?: boolean;
 };
 export type Meta = { product: string; version: string; edition: string; modules: Record<string, string>;
-  forms: Record<string, FormField[]>; auth: { mode: "dev" | "oidc"; issuer: string | null; client_id: string }; dev_users: { username: string; display_name: string; roles: string[] }[] };
+  forms: Record<string, FormField[]>; edition_modules?: string[]; auth: { mode: "dev" | "oidc"; issuer: string | null; client_id: string }; dev_users: { username: string; display_name: string; roles: string[] }[] };
 export type Scenario = { id: string; version: number; ref: string; name: string; description: string; status: string;
   shocks: any[]; owner: string; created_at: string };
 export type Recommendation = { id: string; run_id: string; module: string; title: string; status: string; maker: string;

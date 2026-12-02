@@ -4,6 +4,11 @@ import { Chart, cssVar, DataTable, useLang } from "./common";
 
 const L = (lang: string, en: string, ar: string) => (lang === "ar" ? ar : en);
 
+const clock = (i: number, minutes = 60) => {
+  const m = i * minutes;
+  return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+};
+
 function histBars(h: { edges: number[]; counts: number[] }, mark?: number, markLabel?: string) {
   const mids = h.counts.map((_, i) => (h.edges[i] + h.edges[i + 1]) / 2);
   const span = Math.max(...mids) - Math.min(...mids);
@@ -38,7 +43,7 @@ export function ModuleCharts({ run }: { run: RunResults }) {
           <div className="sheet">
             <h2>{L(lang, "Net cumulative position (P1–P99)", "صافي المركز التراكمي (P1–P99)")}</h2>
             <Chart option={{
-              xAxis: { type: "category", data: Array.from({ length: T }, (_, i) => `${i}:00`) }, yAxis: { type: "value" },
+              xAxis: { type: "category", data: Array.from({ length: T }, (_, i) => clock(i, r.bucket_minutes || 60)) }, yAxis: { type: "value" },
               series: [
                 { name: "P1", type: "line", data: fan["1"], showSymbol: false, lineStyle: { type: "dashed" } },
                 { name: "P50", type: "line", data: fan["50"], showSymbol: false, lineStyle: { width: 3 } },
@@ -46,10 +51,61 @@ export function ModuleCharts({ run }: { run: RunResults }) {
               ],
             }} />
           </div>
+          {r.daily_buffers?.length > 1 && (
+            <div className="sheet" style={{ gridColumn: "1 / -1" }}>
+              <h2>{L(lang, "Minimum buffer for the next business days", "الحد الأدنى للاحتياطي لأيام العمل القادمة")}</h2>
+              <Chart option={{
+                xAxis: { type: "category", data: r.daily_buffers.map((d: any) => d.date) }, yAxis: { type: "value", name: "USD m" },
+                series: [{ name: L(lang, "Buffer", "الاحتياطي"), type: "bar", data: r.daily_buffers.map((d: any) => d.buffer) },
+                  { name: "P99", type: "line", data: r.daily_buffers.map((d: any) => d.p99_need) }],
+              }} />
+            </div>
+          )}
           <div className="sheet" style={{ gridColumn: "1 / -1" }}>
             <h2>{L(lang, "BCBS 248 intraday monitoring indicators", "مؤشرات مراقبة السيولة خلال اليوم (BCBS 248)")}</h2>
             <DataTable rows={Object.entries(r.bcbs248).map(([k, v]) => ({ indicator: k.replace(/_/g, " "), value: typeof v === "object" ? JSON.stringify(v) : v }))}
               cols={[{ key: "indicator", label: L(lang, "Indicator", "المؤشر") }, { key: "value", label: L(lang, "Value", "القيمة") }]} />
+          </div>
+        </div>
+      );
+    }
+    case "M1.system_heatmap": {
+      const ps = r.participants;
+      const T = ps[0].heat.length;
+      return (
+        <div className="stack">
+          <div className="sheet">
+            <h2>{L(lang, `Liquidity usage (P${r.quantile}) as a share of available liquidity, by participant and hour`,
+              `استخدام السيولة (P${r.quantile}) كنسبة من السيولة المتاحة، لكل مشارك وساعة`)}</h2>
+            <Chart tall option={{
+              tooltip: { trigger: "item", formatter: (x: any) => `${ps[x.data[1]].institution_id}, ${clock(x.data[0])}: ${Math.round(100 * x.data[2])}%` },
+              grid: { left: 70, right: 24, top: 10, bottom: 60, containLabel: true },
+              xAxis: { type: "category", data: Array.from({ length: T }, (_, i) => clock(i)) },
+              yAxis: { type: "category", data: ps.map((x: any) => x.institution_id), inverse: true, axisLabel: { fontSize: 9, interval: 0 } },
+              visualMap: { min: 0, max: 1.2, orient: "horizontal", left: "center", bottom: 0, precision: 2,
+                inRange: { color: ["#e3eeec", "#6b8f9c", "#d9a21b", "#b0392c"] } },
+              series: [{ type: "heatmap", data: ps.flatMap((x: any, i: number) => x.heat.map((h: number, t: number) => [t, i, h])) }],
+            }} />
+            <p className="muted small">{L(lang, "Red cells: usage at or above the participant's available intraday liquidity (balance plus intraday credit).",
+              "الخلايا الحمراء: استخدام يساوي أو يتجاوز السيولة المتاحة خلال اليوم (الرصيد والائتمان خلال اليوم).")}</p>
+          </div>
+          <div className="grid-2">
+            <div className="sheet">
+              <h2>{L(lang, "Watch-list", "قائمة المراقبة")}</h2>
+              <DataTable rows={ps} max={30} cols={[
+                { key: "institution_id", label: L(lang, "Participant", "المشارك") },
+                { key: "available", label: L(lang, "Available (USD m)", "المتاح (مليون دولار)"), num: true },
+                { key: "peak_usage_q", label: L(lang, "Peak usage", "ذروة الاستخدام"), num: true },
+                { key: "peak_bucket", label: L(lang, "At", "عند"), render: (x: any) => clock(x.peak_bucket) },
+                { key: "breach_probability", label: L(lang, "P(breach)", "احتمال التجاوز"), num: true },
+                { key: "at_risk", label: L(lang, "At risk", "معرض للخطر") },
+              ]} />
+            </div>
+            <div className="sheet">
+              <h2>{L(lang, "System usage through the day", "استخدام النظام خلال اليوم")}</h2>
+              <Chart option={{ xAxis: { type: "category", data: r.system_usage_q.map((_: any, i: number) => clock(i)) }, yAxis: { type: "value", name: "USD m" },
+                series: [{ type: "line", areaStyle: { opacity: 0.25 }, showSymbol: false, data: r.system_usage_q }] }} />
+            </div>
           </div>
         </div>
       );

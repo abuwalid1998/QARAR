@@ -23,6 +23,7 @@ MODULE_MODELS: dict[str, list[str]] = {
     "M1.buffer": ["m1.flow_forecast", "m1.buffer_mc"],
     "M1.schedule": ["m1.flow_forecast", "m1.release_milp"],
     "M1.outage_reroute": ["m1.reroute_lp", "studio.payment_des"],
+    "M1.system_heatmap": ["m1.flow_forecast", "m1.buffer_mc"],
     "M2.allocation": ["m2.pd_scorecard", "m2.lgd_model", "m2.allocation_milp"],
     "M3.triage": ["m3.aml_classifier", "m3.triage_cpsat"],
     "M3.quality_backtest": ["m3.aml_classifier", "m3.triage_cpsat"],

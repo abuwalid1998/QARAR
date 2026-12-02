@@ -106,11 +106,20 @@ def triage(alerts: pd.DataFrame, analysts: pd.DataFrame, *, horizon_h: float = 2
     cap = dict(zip(analysts.analyst_id, analysts.capacity_hours))
     cases = build_cases(alerts, links, max_case_hours=max(cap.values()), efficiency=case_efficiency)
     elig = eligibility(alerts, analysts, cases)
+    # A linked case that no single analyst can take (skills, languages, conflicts) is worked alert by alert, so
+    # grouping can never make an alert, least of all a mandatory one, unworkable.
+    for cid in [c for c, m in cases.items() if len(m) > 1 and not elig[c]]:
+        members = cases.pop(cid)
+        single = {j: [j] for j in members}
+        cases.update(single)
+        elig.pop(cid)
+        elig.update(eligibility(alerts[alerts.alert_id.isin(members)], analysts, single))
     ups = {j: urgency(float(al.at[j, "sla_hours_left"]), horizon_h) for j in al.index}
     value = {j: float(al.at[j, "p_suspicious"]) * float(al.at[j, "severity_value"]) * ups[j] for j in al.index}
     c_effort = {c: sum(float(al.at[j, "effort_hours"]) for j in m) * (case_efficiency if len(m) > 1 else 1.0)
                 for c, m in cases.items()}
-    c_hours = {c: int(round(e * 10)) for c, e in c_effort.items()}  # tenths of an hour
+    # tenths of an hour, rounded *up* so the solver never under-counts an analyst's true load
+    c_hours = {c: math.ceil(e * 10 - 1e-9) for c, e in c_effort.items()}
     c_value = {c: sum(value[j] for j in m) for c, m in cases.items()}
     c_mand = {c: any(bool(al.at[j, "mandatory_flag"]) for j in m) for c, m in cases.items()}
     model = cp_model.CpModel()
@@ -234,6 +243,6 @@ def check_invariants(res: dict[str, Any], alerts: pd.DataFrame, analysts: pd.Dat
         if c["analyst_id"]:
             load[c["analyst_id"]] = load.get(c["analyst_id"], 0.0) + float(c["effort_hours"])
     for k, v in load.items():
-        if v > cap[k] + 0.051:  # efforts are solved in tenths of an hour
+        if v > cap[k] + 1e-6:
             errs.append(f"analyst {k} over capacity ({v:.2f} > {cap[k]})")
     return errs
