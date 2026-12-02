@@ -182,6 +182,8 @@ def execute(run_id: str) -> None:
                 s.add(r)
                 s.flush()
                 audit.record(s, run.created_by, "recommendation.drafted", "recommendation", r.id, {"run_id": run_id})
+            if not shadow:
+                _after_run(s, run, status, out)
         emit(run_id, "done", status=status)
     except _Blocked as b:
         _fail(run_id, "blocked", {"title": "Data-quality check failed", "data_quality": b.dq}, timings)
@@ -208,7 +210,61 @@ def _fail(run_id: str, status: str, err: dict[str, Any], timings: dict[str, floa
         run = s.get(Run, run_id)
         run.status, run.stage, run.error, run.finished_at, run.timings = status, "done", to_jsonable(err), utcnow(), timings
         audit.record(s, run.created_by, f"run.{status}", "run", run_id, {"error": err.get("title")})
+        _after_run(s, run, status, {"error": err})
     emit(run_id, "done", status=status, error=err.get("title"))
+
+
+ROUTES = {"M1": "/liquidity", "M2": "/credit", "M3": "/aml", "M4": "/supervision", "STUDIO": "/studio"}
+
+
+def run_link(run: Run) -> str:
+    base = ROUTES.get(run.module.split(".")[0], "/")
+    return f"{base}?m={run.module}&run={run.id}"
+
+
+def breaches(module: str, status: str, out: dict[str, Any]) -> list[tuple[str, str]]:
+    """Threshold breaches worth an alert (BR-CORE-13), as (en, ar) messages."""
+    msgs: list[tuple[str, str]] = []
+    if status in ("failed", "blocked"):
+        return [(f"Run {status}: {(out.get('error') or {}).get('title', '')}", f"فشل التشغيل ({status})")]
+    if status == "infeasible":
+        msgs.append(((out.get("headline") or {}).get("en", "No feasible solution"), (out.get("headline") or {}).get("ar", "لا يوجد حل ممكن")))
+    inv = out.get("invariants") or {}
+    if inv and not inv.get("passed", True):
+        msgs.append(("Invariant checks failed: " + "; ".join(inv.get("errors", [])), "فشلت فحوص الثوابت"))
+    k = {x["key"]: x["value"] for x in out.get("kpis") or []}
+    p = out.get("parameters") or {}
+    if module == "M1.buffer" and isinstance(k.get("rule_breach_prob"), (int, float)) and k["rule_breach_prob"] > float(p.get("alpha", 0.001)):
+        msgs.append((f"Rule-based buffer breaches the settlement-failure threshold (probability {k['rule_breach_prob']:.4f})",
+                     "الاحتياطي القائم على القواعد يتجاوز عتبة فشل التسوية"))
+    if module == "M1.outage_reroute" and isinstance(k.get("priority_routable"), (int, float)) and k["priority_routable"] < 95:
+        msgs.append((f"Only {k['priority_routable']:.1f}% of priority volume can be rerouted (target ≥ 95%)",
+                     "نسبة المدفوعات ذات الأولوية القابلة لإعادة التوجيه أقل من 95%"))
+    if module == "M3.triage" and isinstance(k.get("escalations"), (int, float)) and k["escalations"] > 0:
+        msgs.append((f"{int(k['escalations'])} AML alerts will breach their SLA and need escalation",
+                     f"{int(k['escalations'])} تنبيهات ستتجاوز مهلة الخدمة وتحتاج تصعيدًا"))
+    if module == "STUDIO.credit_stress" and isinstance(k.get("weak"), (int, float)) and k["weak"] > 0:
+        msgs.append((f"{int(k['weak'])} banks show >1% probability of capital depletion", "بنوك معرضة لاستنزاف رأس المال"))
+    return msgs
+
+
+def _after_run(s: Session, run: Run, status: str, out: dict[str, Any]) -> None:
+    from ..core.db import Schedule
+    from ..notify import service as notify
+
+    link = run_link(run)
+    hl = out.get("headline") or {}
+    notify.notify(s, [run.created_by], "run_completed", hl.get("en") or f"Run {run.id} {status}",
+                  hl.get("ar") or f"التشغيل {run.id}: {status}", link=link, data={"run_id": run.id, "status": status},
+                  email=False)
+    sch = s.get(Schedule, (run.solver or {}).get("schedule_id", "")) if (run.solver or {}).get("schedule_id") else None
+    audience = [run.created_by] + (list(sch.recipients) if sch else [])
+    if sch and sch.send_report and status == "succeeded":
+        notify.notify(s, list(sch.recipients), "report_ready", f"Scheduled report: {sch.name}",
+                      f"تقرير مجدول: {sch.name}", link=link, data={"run_id": run.id, "schedule_id": sch.id},
+                      attachment_run_id=run.id)
+    for en, ar in breaches(run.module, status, out):
+        notify.notify(s, audience, "threshold_breach", en, ar, link=link, data={"run_id": run.id})
 
 
 LEVELS = {"M2.allocation": 2, "M4.schedule": 2}

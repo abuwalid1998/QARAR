@@ -40,6 +40,9 @@ def submit(s: Session, p: Principal, rec_id: str, note: str = "") -> Recommendat
         raise conflict("Recommendation failed invariant checks and cannot be submitted", errors=inv.get("errors"))
     r.status, r.submitted_at = "pending", utcnow()
     audit.record(s, p.username, "recommendation.submitted", "recommendation", rec_id, {"note": note, "levels": r.levels_required})
+    from ..notify import service as notify
+    notify.notify(s, ["role:approver"], "approval_request", f"Approval requested: {r.title}", f"طلب موافقة: {r.title}",
+                  link=f"/approvals?rec={rec_id}", data={"recommendation_id": rec_id}, exclude={p.username})
     return r
 
 
@@ -71,6 +74,15 @@ def decide(s: Session, p: Principal, rec_id: str, decision: str, comment: str, o
         r.status = "amended" if decision == "amend" or any(a.decision == "amend" for a in prior) else "approved"
     audit.record(s, p.username, f"recommendation.{decision}", "recommendation", rec_id,
                  {"level": level, "comment": comment, "override": override, "final_status": r.status, "mfa": p.mfa})
+    from ..notify import service as notify
+    labels = {"approve": ("approved", "وافق على"), "amend": ("amended", "عدّل"), "reject": ("rejected", "رفض")}[decision]
+    notify.notify(s, [r.maker], "decision", f"{p.display_name} {labels[0]} level {level}: {r.title}",
+                  f"{p.display_name} {labels[1]} (المستوى {level}): {r.title}", link=f"/approvals?rec={rec_id}",
+                  data={"recommendation_id": rec_id, "status": r.status})
+    if r.status == "pending":  # next level needed
+        notify.notify(s, ["role:approver"], "approval_request", f"Level {level + 1} approval requested: {r.title}",
+                      f"مطلوب اعتماد المستوى {level + 1}: {r.title}", link=f"/approvals?rec={rec_id}",
+                      exclude={r.maker, p.username} | {a.approver for a in prior})
     return r
 
 

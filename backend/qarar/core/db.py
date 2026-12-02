@@ -9,11 +9,11 @@ from __future__ import annotations
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import JSON, DateTime, Float, ForeignKey, Integer, String, Text, create_engine, event
+from sqlalchemy import JSON, Boolean, Date, DateTime, Float, ForeignKey, Integer, String, Text, create_engine, event
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 
 from .config import get_settings
@@ -150,6 +150,81 @@ class IdempotencyRecord(Base):
     response: Mapped[dict[str, Any]] = mapped_column(JSON)
     status_code: Mapped[int] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class Holiday(Base):
+    """Business-day calendar exceptions (BR-CORE-12). Hijri-defined holidays are stored per Gregorian date."""
+
+    __tablename__ = "holiday"
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+    name_en: Mapped[str] = mapped_column(String(120))
+    name_ar: Mapped[str] = mapped_column(String(120))
+    source: Mapped[str] = mapped_column(String(20), default="manual")  # manual | gregorian | hijri
+    payment_systems_open: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class Schedule(Base):
+    """Recurring runs and reports (BR-RPT-04, UC-02 daily 07:00 buffer)."""
+
+    __tablename__ = "schedule"
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    name: Mapped[str] = mapped_column(String(200))
+    module: Mapped[str] = mapped_column(String(40))
+    parameters: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    scenario_ref: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    frequency: Mapped[str] = mapped_column(String(10))  # daily | weekly | monthly
+    at_time: Mapped[str] = mapped_column(String(5))  # HH:MM local
+    weekday: Mapped[int | None] = mapped_column(Integer, nullable=True)  # 0 = Monday (weekly)
+    day_of_month: Mapped[int | None] = mapped_column(Integer, nullable=True)  # monthly; 0 = first business day
+    business_days_only: Mapped[bool] = mapped_column(Boolean, default=True)
+    send_report: Mapped[bool] = mapped_column(Boolean, default=True)
+    recipients: Mapped[list[Any]] = mapped_column(JSON, default=list)  # usernames or role:<role>
+    owner: Mapped[str] = mapped_column(String(80))
+    owner_roles: Mapped[list[Any]] = mapped_column(JSON, default=list)
+    owner_institutions: Mapped[list[Any]] = mapped_column(JSON, default=list)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    next_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_run_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class KnownUser(Base):
+    """Users seen by QARAR (recorded at sign-in) so notifications can address a role or an e-mail."""
+
+    __tablename__ = "known_user"
+    username: Mapped[str] = mapped_column(String(80), primary_key=True)
+    display_name: Mapped[str] = mapped_column(String(200))
+    email: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    roles: Mapped[list[Any]] = mapped_column(JSON, default=list)
+    last_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class Notification(Base):
+    __tablename__ = "notification"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    username: Mapped[str] = mapped_column(String(80), index=True)
+    kind: Mapped[str] = mapped_column(String(40))  # run_completed | approval_request | decision | report_ready | threshold_breach
+    title_en: Mapped[str] = mapped_column(String(300))
+    title_ar: Mapped[str] = mapped_column(String(300))
+    link: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    data: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class EmailOutbox(Base):
+    __tablename__ = "email_outbox"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    to_addr: Mapped[str] = mapped_column(String(200))
+    subject: Mapped[str] = mapped_column(String(300))
+    body: Mapped[str] = mapped_column(Text)
+    attachment_run_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    status: Mapped[str] = mapped_column(String(20), default="queued")  # queued | sent | failed
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 @event.listens_for(AuditEvent, "before_update")

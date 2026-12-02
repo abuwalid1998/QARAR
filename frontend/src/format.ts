@@ -27,10 +27,10 @@ export function unit(u: string, lang: Lang) {
   return lang === "ar" ? UNIT_AR[u] ?? u : u;
 }
 
-export function date(iso: string | null | undefined, lang: Lang) {
+export function date(iso: string | null | undefined, lang: Lang, timeZone?: string) {
   if (!iso) return "";
   return new Intl.DateTimeFormat(lang === "ar" ? "ar-u-nu-arab-ca-gregory" : "en-GB", {
-    dateStyle: "medium", timeStyle: "short",
+    dateStyle: "medium", timeStyle: "short", ...(timeZone ? { timeZone } : {}),
   }).format(new Date(iso.endsWith("Z") || iso.includes("+") ? iso : iso + "Z"));
 }
 

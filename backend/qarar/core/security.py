@@ -34,6 +34,7 @@ class Principal:
     roles: frozenset[Role]
     institutions: frozenset[str] = field(default_factory=lambda: frozenset({"*"}))  # ABAC scope
     mfa: bool = False
+    email: str | None = None
 
     def has(self, *roles: Role) -> bool:
         return bool(self.roles & set(roles)) or Role.ADMIN in self.roles
@@ -69,7 +70,8 @@ def principal_from_claims(claims: dict) -> Principal:
     username = claims.get("preferred_username") or claims["sub"]
     insts = oidc.institutions_from_claims(claims, st.oidc_institutions_claim)
     return Principal(username=str(username), display_name=str(claims.get("name") or username), roles=roles,
-                     institutions=frozenset(insts), mfa=oidc.mfa_from_claims(claims, st))
+                     institutions=frozenset(insts), mfa=oidc.mfa_from_claims(claims, st),
+                     email=claims.get("email"))
 
 
 def current_principal(authorization: str | None = Header(default=None)) -> Principal:

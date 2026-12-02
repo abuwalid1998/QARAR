@@ -226,3 +226,33 @@ dl.kv dd { margin: 0; overflow-wrap: anywhere; }
   main { padding: 18px 16px 48px; }
   .overview-item { grid-template-columns: 1fr; gap: 4px; }
 }
+
+/* ---------------------------------------------------------------- notifications */
+.notif { position: relative; }
+.notif > button { width: 100%; text-align: start; display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.notif .badge { background: var(--seal); color: #241a02; border-radius: 999px; padding: 0 7px; font-size: 0.78rem; font-weight: 600; margin-inline-start: auto; }
+.notif-panel {
+  position: fixed; bottom: 24px; inset-inline-start: calc(var(--rail) + 12px); width: 380px; max-height: 60vh; overflow-y: auto; z-index: 20;
+  background: var(--sheet); color: var(--ink); border: 1px solid var(--line); border-radius: var(--radius-m); padding: 12px;
+  box-shadow: 0 12px 32px rgba(21, 35, 45, 0.18);
+}
+.notif-panel ul { list-style: none; margin: 0; padding: 0; }
+.notif-panel li button {
+  all: unset; box-sizing: border-box; width: 100%; display: flex; flex-direction: column; gap: 2px; padding: 8px 8px 8px 10px;
+  border-radius: var(--radius-s); cursor: pointer; border-inline-start: 3px solid transparent;
+}
+.notif-panel li button:hover, .notif-panel li button:focus-visible { background: var(--teal-wash); }
+.notif-panel li.unread button { border-inline-start-color: var(--teal); }
+.notif-panel li.k-threshold_breach button { border-inline-start-color: var(--risk); }
+.notif-panel .nk { font-size: 0.78rem; color: var(--ink-3); }
+
+/* ---------------------------------------------------------------- business calendar */
+@media (max-width: 780px) { .notif-panel { inset-inline-start: 16px; inset-inline-end: 16px; width: auto; top: 16px; bottom: auto; } }
+.cal { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+.cal-h { font-size: 0.8rem; color: var(--ink-3); text-align: center; padding-bottom: 2px; }
+.cal-d { border: 1px solid var(--line-2); border-radius: var(--radius-s); padding: 4px 6px; min-height: 58px; display: flex; flex-direction: column; font-size: 0.8rem; }
+.cal-d .g { font-weight: 600; font-size: 0.95rem; }
+.cal-d .h { color: var(--ink-3); font-size: 0.72rem; }
+.cal-d .n { color: var(--risk); font-size: 0.72rem; line-height: 1.2; margin-top: auto; }
+.cal-d.off { background: var(--line-2); color: var(--ink-3); }
+.cal-d.hol { background: var(--risk-wash); }

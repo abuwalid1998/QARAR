@@ -15,15 +15,28 @@ from .api.routes import router
 from .core.config import get_settings
 from .core.db import init_engine, session_scope
 from .core.errors import install_handlers
+from .core import calendar as cal
+from .notify import service as notify
 from .registry import service as registry
 from .scenarios import service as scenarios
+from .scheduling import service as scheduling
 
 
 def bootstrap() -> None:
     init_engine()
+    st = get_settings()
     with session_scope() as s:
         registry.seed(s)
         scenarios.seed_library(s)
+        year = cal.local_now().year
+        for y in (year, year + 1):
+            cal.seed_year(s, y)
+        if st.auth_mode == "dev":
+            notify.seed_dev_users(s)
+        scheduling.seed(s)
+    if st.scheduler:
+        scheduling.start()
+    notify.start_sender()
 
 
 @asynccontextmanager

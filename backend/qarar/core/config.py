@@ -38,6 +38,17 @@ class Settings:
     oidc_institutions_claim: str = field(default_factory=lambda: _env("OIDC_INSTITUTIONS_CLAIM", "qarar_institutions"))
     oidc_mfa_amr: tuple[str, ...] = field(default_factory=lambda: tuple(_env("OIDC_MFA_AMR", "mfa,otp,hwk,swk,totp,webauthn").split(",")))
     oidc_mfa_acr: tuple[str, ...] = field(default_factory=lambda: tuple(x for x in _env("OIDC_MFA_ACR", "2,3,aal2,aal3").split(",") if x))
+    # Business calendar and scheduling (BR-CORE-12, BR-RPT-04)
+    timezone: str = field(default_factory=lambda: _env("TIMEZONE", "Asia/Hebron"))
+    weekend: tuple[int, ...] = field(default_factory=lambda: tuple(int(x) for x in _env("WEEKEND", "4,5").split(",") if x))  # 0=Mon; default Fri, Sat
+    payment_hours: str = field(default_factory=lambda: _env("PAYMENT_HOURS", "08:00-15:00"))
+    scheduler: bool = field(default_factory=lambda: _env("SCHEDULER", "on") == "on")
+    # E-mail notifications (BR-CORE-13): the client's internal SMTP relay; empty = outbox only
+    smtp_host: str = field(default_factory=lambda: _env("SMTP_HOST", ""))
+    smtp_port: int = field(default_factory=lambda: int(_env("SMTP_PORT", "25")))
+    smtp_from: str = field(default_factory=lambda: _env("SMTP_FROM", "qarar@localhost"))
+    smtp_starttls: bool = field(default_factory=lambda: _env("SMTP_STARTTLS", "on") == "on")
+    public_url: str = field(default_factory=lambda: _env("PUBLIC_URL", "http://localhost:8000"))
     cors_origins: tuple[str, ...] = field(
         default_factory=lambda: tuple(_env("CORS_ORIGINS", "http://localhost:5173,http://localhost:8080").split(","))
     )

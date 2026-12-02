@@ -22,7 +22,11 @@ from ..core.security import DEV_DIRECTORY, Principal, Role, current_principal, r
 from ..core.util import new_id, to_jsonable, utcnow
 from ..data import ingest, quality
 from ..data import synthetic as syn
+from ..core import calendar as cal
+from ..core.db import EmailOutbox, Holiday
 from ..decisions import service as decisions
+from ..notify import service as notify
+from ..scheduling import service as scheduling
 from ..registry import service as registry
 from ..reports import service as reports
 from ..runs import modules
@@ -65,7 +69,8 @@ def meta() -> dict[str, Any]:
 
 
 @router.get("/auth/me")
-def me(p: Principal = Depends(ANY_USER)) -> dict[str, Any]:
+def me(p: Principal = Depends(ANY_USER), s: Session = Depends(get_session)) -> dict[str, Any]:
+    notify.remember(s, p, p.email)  # lets role-addressed notifications and e-mail reach this user
     return {"username": p.username, "display_name": p.display_name, "roles": sorted(r.value for r in p.roles),
             "institutions": sorted(p.institutions), "mfa": p.mfa}
 
@@ -487,19 +492,101 @@ def dashboard(p: Principal = Depends(ANY_USER), s: Session = Depends(get_session
 
 
 @router.get("/notifications")
-def notifications(p: Principal = Depends(ANY_USER), s: Session = Depends(get_session)) -> list[dict[str, Any]]:
-    """In-app notifications (BR-CORE-13); the e-mail adapter sends the same items via the client's SMTP relay."""
-    out = []
-    if p.has(Role.APPROVER):
-        for r in decisions.listing(s, "pending"):
-            if r.maker != p.username:
-                out.append({"kind": "approval_request", "recommendation_id": r.id, "title": r.title, "at": r.submitted_at.isoformat() if r.submitted_at else None})
-    for r in s.execute(select(Run).where(Run.created_by == p.username).order_by(Run.created_at.desc()).limit(10)).scalars():
-        if r.status not in ("queued", "running"):
-            out.append({"kind": "run_completed", "run_id": r.id, "module": r.module, "status": r.status,
-                        "at": r.finished_at.isoformat() if r.finished_at else None})
-    for r in s.execute(select(Recommendation).where(Recommendation.maker == p.username,
-                                                    Recommendation.status.in_(["approved", "amended", "rejected"]))
-                       .order_by(Recommendation.created_at.desc()).limit(10)).scalars():
-        out.append({"kind": "decision", "recommendation_id": r.id, "title": r.title, "status": r.status})
-    return out
+def notifications(unread: bool = False, p: Principal = Depends(ANY_USER), s: Session = Depends(get_session)) -> dict[str, Any]:
+    """In-app notifications (BR-CORE-13). The same events are e-mailed through the client's SMTP relay."""
+    items = notify.for_user(s, p, unread_only=unread)
+    unread_n = s.execute(select(func.count()).select_from(notify.Notification).where(
+        notify.Notification.username == p.username, notify.Notification.read_at.is_(None))).scalar()
+    return {"unread": unread_n, "items": [notify.to_dict(n) for n in items]}
+
+
+class ReadIn(BaseModel):
+    ids: list[int] | None = None
+
+
+@router.post("/notifications/read")
+def notifications_read(body: ReadIn, p: Principal = Depends(ANY_USER), s: Session = Depends(get_session)) -> dict[str, Any]:
+    return {"marked": notify.mark_read(s, p, body.ids)}
+
+
+@router.get("/notifications/outbox")
+def outbox(p: Principal = Depends(require(Role.ADMIN)), s: Session = Depends(get_session)) -> list[dict[str, Any]]:
+    rows = s.execute(select(EmailOutbox).order_by(EmailOutbox.id.desc()).limit(200)).scalars()
+    return [{"id": m.id, "to": m.to_addr, "subject": m.subject, "status": m.status, "attempts": m.attempts,
+             "last_error": m.last_error, "created_at": m.created_at.isoformat()} for m in rows]
+
+
+# ------------------------------------------------------------------------------------ calendar & schedules
+@router.get("/calendar")
+def calendar_month(year: int | None = None, month: int | None = Query(None, ge=1, le=12), p: Principal = Depends(ANY_USER),
+                   s: Session = Depends(get_session)) -> dict[str, Any]:
+    today = cal.local_now().date()
+    return cal.month_view(s, year or today.year, month or today.month)
+
+
+class HolidayIn(BaseModel):
+    day: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    name_en: str = Field(min_length=2, max_length=120)
+    name_ar: str = Field(min_length=2, max_length=120)
+    payment_systems_open: bool = False
+
+
+@router.post("/calendar/holidays", status_code=201)
+def add_holiday(body: HolidayIn, p: Principal = Depends(require(Role.ADMIN)), s: Session = Depends(get_session)) -> dict[str, Any]:
+    from datetime import date as _date
+    d = _date.fromisoformat(body.day)
+    h = s.get(Holiday, d) or Holiday(day=d, name_en=body.name_en, name_ar=body.name_ar)
+    h.name_en, h.name_ar, h.source, h.payment_systems_open = body.name_en, body.name_ar, "manual", body.payment_systems_open
+    s.merge(h)
+    audit.record(s, p.username, "calendar.holiday_set", "holiday", body.day, body.model_dump())
+    return {"day": body.day, "name_en": body.name_en, "name_ar": body.name_ar}
+
+
+@router.delete("/calendar/holidays/{day}", status_code=204)
+def remove_holiday(day: str, p: Principal = Depends(require(Role.ADMIN)), s: Session = Depends(get_session)) -> Response:
+    from datetime import date as _date
+    h = s.get(Holiday, _date.fromisoformat(day))
+    if h is None:
+        raise not_found("holiday", day)
+    s.delete(h)
+    audit.record(s, p.username, "calendar.holiday_removed", "holiday", day)
+    return Response(status_code=204)
+
+
+@router.get("/schedules")
+def list_schedules(p: Principal = Depends(ANY_USER), s: Session = Depends(get_session)) -> list[dict[str, Any]]:
+    from ..core.db import Schedule
+    return [scheduling.to_dict(x) for x in s.execute(select(Schedule).order_by(Schedule.name)).scalars()]
+
+
+@router.post("/schedules", status_code=201)
+def create_schedule(body: scheduling.ScheduleIn, p: Principal = Depends(ANALYST), s: Session = Depends(get_session)) -> dict[str, Any]:
+    if body.parameters:
+        _check_scope(p, body.parameters)
+    return scheduling.to_dict(scheduling.create(s, p, body))
+
+
+class EnableIn(BaseModel):
+    enabled: bool
+
+
+@router.patch("/schedules/{sid}")
+def toggle_schedule(sid: str, body: EnableIn, p: Principal = Depends(ANY_USER), s: Session = Depends(get_session)) -> dict[str, Any]:
+    return scheduling.to_dict(scheduling.set_enabled(s, p, sid, body.enabled))
+
+
+@router.delete("/schedules/{sid}", status_code=204)
+def delete_schedule(sid: str, p: Principal = Depends(ANY_USER), s: Session = Depends(get_session)) -> Response:
+    scheduling.delete(s, p, sid)
+    return Response(status_code=204)
+
+
+@router.post("/schedules/{sid}/fire", status_code=202)
+def fire_schedule(sid: str, p: Principal = Depends(ANY_USER), s: Session = Depends(get_session)) -> dict[str, Any]:
+    sch = scheduling.get(s, sid)
+    if sch.owner != p.username and Role.ADMIN not in p.roles:
+        raise forbidden("Only the schedule owner or an administrator can run it now")
+    run_id = scheduling.fire(s, sch, manual_by=p.username)
+    s.commit()
+    runs.dispatch(run_id)
+    return {"run_id": run_id}
