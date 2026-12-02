@@ -1,0 +1,155 @@
+"""Golden-solution tests (B11): each formulation on a small hand-solved instance with a known optimum."""
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from qarar.optimize import m1_liquidity as m1
+from qarar.optimize import m2_credit as m2
+from qarar.optimize import m3_aml as m3
+from qarar.optimize import m4_supervision as m4
+from qarar.simulate import engines as sim
+
+
+def test_minimum_buffer_is_quantile_of_peak_need():
+    # 10 paths whose peak need L_s = 1..10. With alpha = 0.2 two paths may exceed B -> B* = 8.
+    ncp = -np.arange(1, 11, dtype=float)[:, None] * np.array([[0.5, 1.0, 0.2]])
+    r = m1.minimum_buffer(ncp, 0.2)
+    assert r["buffer"] == 8.0
+    assert r["breach_probability"] == pytest.approx(0.2)
+
+
+def test_release_schedule_spreads_payments_to_cut_peak():
+    # Two payments of 10 that may go in bucket 0 or 1; inflow 10 arrives in bucket 0 and in bucket 1.
+    # FIFO (both at t=0): usage 20-10 = 10. Optimal: one per bucket -> peak usage 0.
+    pay = pd.DataFrame({"payment_id": ["A", "B"], "value": [10.0, 10.0], "earliest": [0, 0], "deadline": [1, 1],
+                        "priority": ["normal", "normal"]})
+    r = m1.schedule_payments(pay, np.array([10.0, 10.0]), gamma=0.01)  # delay cost breaks the tie
+    assert r["solve"]["status"] == "optimal"
+    assert r["peak_usage"] == pytest.approx(0.0, abs=1e-6)
+    assert r["baseline_peak_usage_fifo"] == pytest.approx(10.0)
+    assert sorted(s["release_bucket"] for s in r["schedule"]) == [0, 1]
+
+
+def _reroute_fixture(cap_b: float, allow_extra: bool = False):
+    seg = pd.DataFrame([
+        {"segment": "I1|instant_p2p|high", "institution_id": "I1", "payment_type": "instant_p2p", "priority": "high",
+         "t": 0, "volume": 100.0, "avg_value_musd": 0.001},
+        {"segment": "I1|instant_p2p|low", "institution_id": "I1", "payment_type": "instant_p2p", "priority": "low",
+         "t": 0, "volume": 50.0, "avg_value_musd": 0.001},
+    ])
+    ch = pd.DataFrame([
+        {"channel_id": "A", "type": "instant", "operator": "P-A", "capacity_per_hour": 200, "eligible_types": ["instant_p2p"]},
+        {"channel_id": "B", "type": "instant", "operator": "P-B", "capacity_per_hour": cap_b, "eligible_types": ["instant_p2p"]},
+    ])
+    return m1.RerouteInputs(seg, ch, {"A": {0}}, lam=0.0, allow_extra_capacity=allow_extra, extra_capacity_unit_cost=1000.0)
+
+
+def test_reroute_routes_high_priority_first_and_reports_dual():
+    # A is down; B has capacity 120 for 150 demand: high (100) fully routed, 30 low unrouted.
+    r = m1.reroute(_reroute_fixture(120))
+    assert r["solve"]["status"] == "optimal"
+    assert r["unrouted"]["by_priority"]["high"]["volume"] == pytest.approx(0.0)
+    assert r["unrouted"]["by_priority"]["low"]["volume"] == pytest.approx(30.0)
+    b = next(p for p in r["plan"] if p["channel_id"] == "B")
+    # one more unit of B capacity saves one low-priority unrouted unit (weight 1)
+    assert b["marginal_value_of_capacity"]["sum"] == pytest.approx(1.0)
+    extra = m1.minimum_extra_capacity(_reroute_fixture(120))
+    assert extra["total_extra_capacity_per_hour"] == pytest.approx(30.0)
+
+
+def test_credit_milp_hand_solved():
+    # Three applications, budget 10. Margins: A 0.05, B 0.04, C 0.10 (but C is too risky for EL limit).
+    apps = pd.DataFrame({
+        "application_id": ["A", "B", "C"], "amount_min": [2.0, 2.0, 5.0], "amount_max": [6.0, 6.0, 5.0],
+        "rate_or_profit_rate": [0.10, 0.09, 0.30], "pd": [0.0, 0.0, 0.5], "lgd": [0.5, 0.5, 0.3],
+        "product": ["term_loan", "murabaha", "term_loan"], "expected_venture_return": [np.nan] * 3,
+        "profit_sharing_ratio": [np.nan] * 3, "sector": ["s1", "s2", "s3"], "region": ["r1", "r1", "r1"],
+        "obligor_group": ["g1", "g2", "g3"], "sme": [True, False, False], "risk_weight": [1.0, 1.0, 1.0],
+    })
+    lim = m2.CreditLimits(budget=10, el_max=0.5, sector_cap=1.0, region_cap=None, single_obligor_limit=100, rwa_max=100,
+                          sme_min_share=0.0, funding_cost=0.05)
+    r = m2.optimize(apps, lim, {}, frontier_points=0)
+    # C: margin 0.3-0.05-0.15=0.10 but EL 0.15*5=0.75 > 0.5 -> excluded. Fund A=6 (0.05) and B=4 (0.04): 0.46
+    assert r["summary"]["expected_risk_adjusted_return"] == pytest.approx(0.46, abs=1e-6)
+    alloc = {a["application_id"]: a["amount"] for a in r["allocation"]}
+    assert alloc == {"A": pytest.approx(6.0), "B": pytest.approx(4.0)}
+    assert {"budget"} <= {b["family"] for b in r["binding_constraints"]}
+
+
+def test_musharaka_uses_profit_sharing_economics():
+    from qarar.forecast.credit import effective_return
+    df = pd.DataFrame({"product": ["musharaka", "murabaha"], "rate_or_profit_rate": [0.0, 0.08],
+                       "expected_venture_return": [0.2, np.nan], "profit_sharing_ratio": [0.5, np.nan]})
+    assert effective_return(df).tolist() == pytest.approx([0.10, 0.08])
+
+
+def _alerts(mandatory=(True, False, False), effort=(2.0, 2.0, 2.0)):
+    return pd.DataFrame({
+        "alert_id": ["J1", "J2", "J3"], "customer_id": ["C1", "C2", "C3"], "mandatory_flag": list(mandatory),
+        "p_suspicious": [0.1, 0.9, 0.5], "severity_value": [1.0, 1.0, 1.0], "sla_hours_left": [1000.0] * 3,
+        "effort_hours": list(effort), "skill": ["sanctions", "wire", "wire"], "language": ["ar"] * 3,
+        "scenario_code": ["SAN-01", "WIR-21", "WIR-21"], "age_hours": [1.0, 2.0, 3.0],
+    })
+
+
+def test_aml_triage_keeps_mandatory_then_best_value():
+    an = pd.DataFrame({"analyst_id": ["K1"], "skills": [["sanctions", "wire"]], "languages": [["ar"]],
+                       "capacity_hours": [4.0], "conflicts": [[]]})
+    al = _alerts()
+    r = m3.triage(al, an)
+    sel = {a["alert_id"] for a in r["assignments"] if a["selected"]}
+    assert sel == {"J1", "J2"}  # mandatory J1 despite low score, then the best of J2/J3
+    assert m3.check_invariants(r, al, an) == []
+
+
+def test_aml_infeasible_mandatory_reports_shortfall_and_never_drops():
+    an = pd.DataFrame({"analyst_id": ["K1"], "skills": [["sanctions", "wire"]], "languages": [["ar"]],
+                       "capacity_hours": [3.0], "conflicts": [[]]})
+    r = m3.triage(_alerts(mandatory=(True, True, False)), an)
+    assert r["solve"]["status"] == "infeasible"
+    assert r["escalation"]["shortfall_hours"] == pytest.approx(1.0)
+    assert "assignments" not in r
+
+
+def test_aml_conflict_of_interest_excludes_analyst():
+    an = pd.DataFrame({"analyst_id": ["K1", "K2"], "skills": [["sanctions", "wire"]] * 2, "languages": [["ar"]] * 2,
+                       "capacity_hours": [8.0, 8.0], "conflicts": [["C1"], []]})
+    r = m3.triage(_alerts(), an)
+    j1 = next(a for a in r["assignments"] if a["alert_id"] == "J1")
+    assert j1["analyst_id"] == "K2"
+
+
+def test_supervision_plan_meets_mandatory_and_prefers_risk():
+    insts = pd.DataFrame({
+        "institution_id": ["B1", "B2", "B3"], "type": ["bank"] * 3, "risk_score": [90.0, 10.0, 50.0],
+        "months_since_inspection": [23, 1, 1], "cycle_months": [24, 24, 24], "exam_days": [10, 10, 10],
+        "required_skills": [[], [], []], "composite_rating": [4.0, 1.5, 3.0],
+    })
+    teams = pd.DataFrame({"team_id": ["T1"], "skills": [[]], "examiners": [1], "days_per_month": [10]})
+    r = m4.plan(insts, teams, min_risk_discretionary=40, targeted_days_factor=1.0)
+    cal = {c["institution_id"]: c for c in r["calendar"]}
+    assert r["mandatory_met"]
+    assert cal["B1"]["month"] in (0, 1, 2)  # overdue-soon: inside the catch-up window
+    assert cal["B2"]["month"] is None  # low risk, no cycle due -> not inspected
+    assert cal["B3"]["month"] is not None
+    assert m4.check_invariants(r, insts, teams) == []
+
+
+def test_eisenberg_noe_textbook_default():
+    # A owes B 10; A has external assets 4 -> A pays 4, B receives 4.
+    L = np.array([[0, 10.0], [0, 0]])
+    r = sim.eisenberg_noe(L, np.array([4.0, 0.0]))
+    assert r["clearing_vector"].tolist() == pytest.approx([4.0, 0.0])
+    assert r["defaulted"].tolist() == [True, False]
+
+
+def test_vasicek_downturn_raises_pd():
+    pd_ = np.array([0.02])
+    assert sim.vasicek_conditional_pd(pd_, np.array([0.12]), np.array([-2.0]))[0] > 0.02
+    assert sim.vasicek_conditional_pd(pd_, np.array([0.12]), np.array([2.0]))[0] < 0.02
+
+
+def test_reverse_stress_bisection_finds_threshold():
+    r = sim.reverse_stress(lambda s: s ** 2, threshold=4.0, lo=0.0, hi=10.0, tol=1e-6)
+    assert r["breaking_shock"] == pytest.approx(2.0, abs=1e-5)

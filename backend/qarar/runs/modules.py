@@ -1,0 +1,499 @@
+"""Module handlers: problem + scenario -> inputs -> compute -> explained results.
+
+Each module exposes a form spec (so business users edit limits without code, BR-CORE-05), an
+``inputs`` step (data snapshot, frozen before any model runs) and a ``compute`` step.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
+
+import numpy as np
+import pandas as pd
+
+from ..data import synthetic as syn
+from ..data.quality import DEFAULT_RULES, run_rules
+from ..forecast import aml as f_aml
+from ..forecast import credit as f_credit
+from ..forecast import liquidity as f_liq
+from ..forecast import supervision as f_sup
+from ..optimize import m1_liquidity as m1
+from ..optimize import m2_credit as m2
+from ..optimize import m3_aml as m3
+from ..optimize import m4_supervision as m4
+from ..optimize.common import SolverPolicy
+from ..scenarios.schema import MacroShock
+from ..simulate import engines as sim
+
+
+def F(key: str, en: str, ar: str, default: Any, group: str = "constraints", type_: str = "number", **kw: Any) -> dict:
+    return {"key": key, "label_en": en, "label_ar": ar, "default": default, "group": group, "type": type_, **kw}
+
+
+def K(key: str, en: str, ar: str, value: Any, unit: str = "", better: str | None = None) -> dict:
+    v = round(float(value), 4) if isinstance(value, (int, float, np.floating, np.integer)) and not isinstance(value, bool) else value
+    return {"key": key, "label_en": en, "label_ar": ar, "value": v, "unit": unit, "better": better}
+
+
+FORM_SPECS: dict[str, list[dict]] = {
+    "M1.buffer": [
+        F("institution_id", "Participant", "المشارك", "BANK01", "parameters", "text"),
+        F("alpha", "Max settlement-failure probability", "أقصى احتمال لفشل التسوية", 0.001, min=0.0001, max=0.1, step=0.0001),
+        F("rule_based_buffer", "Current rule-based buffer (USD m)", "الاحتياطي الحالي القائم على القواعد (مليون دولار)", 25.0, "parameters", min=0),
+        F("forecast_model", "Forecast model", "نموذج التنبؤ", "lgbm_quantile", "parameters", "select",
+          options=["lgbm_quantile", "seasonal_naive"]),
+    ],
+    "M1.schedule": [
+        F("institution_id", "Participant", "المشارك", "BANK01", "parameters", "text"),
+        F("n_payments", "Queued payments", "المدفوعات في قائمة الانتظار", 40, "parameters", min=5, max=5000, step=1),
+        F("opening_balance", "Opening balance B0 (USD m)", "الرصيد الافتتاحي (مليون دولار)", 5.0, min=0),
+        F("intraday_credit", "Intraday credit line (USD m)", "خط الائتمان خلال اليوم (مليون دولار)", 40.0, min=0),
+        F("gamma", "Delay-cost weight γ", "وزن تكلفة التأخير γ", 0.01, "objective", min=0, max=1, step=0.001),
+    ],
+    "M1.outage_reroute": [
+        F("n_institutions", "Institutions", "المؤسسات", 10, "parameters", min=2, max=25, step=1),
+        F("lambda_operational_cost", "Operational-cost weight λ", "وزن التكلفة التشغيلية λ", 0.2, "objective", min=0, max=10, step=0.05),
+        F("allow_extra_capacity", "Allow buying extra capacity", "السماح بشراء سعة إضافية", True, type_="boolean"),
+        F("critical_priority_unrouted", "Critical volume left unrouted", "حجم المدفوعات الحرجة غير الموجه", 0, min=0, max=0,
+          readonly=True),
+        F("extra_capacity_unit_cost", "Unit cost of extra capacity", "تكلفة وحدة السعة الإضافية", 20.0, "objective", min=0),
+    ],
+    "M2.allocation": [
+        F("n_applications", "Applications in pipeline", "الطلبات قيد الدراسة", 300, "parameters", min=10, max=50000, step=10),
+        F("budget", "Lending budget (USD m)", "ميزانية الإقراض (مليون دولار)", 60.0, min=0),
+        F("el_max", "Expected-loss limit (USD m)", "حد الخسارة المتوقعة (مليون دولار)", 0.6, min=0, step=0.05),
+        F("sector_cap", "Max share per sector", "الحد الأقصى لحصة القطاع", 0.20, min=0.01, max=1, step=0.01),
+        F("region_cap", "Max share per region", "الحد الأقصى لحصة المنطقة", 0.45, min=0.05, max=1, step=0.01),
+        F("single_obligor_limit", "Single-obligor limit (USD m)", "حد العميل الواحد (مليون دولار)", 4.0, min=0),
+        F("rwa_max", "RWA limit (USD m)", "حد الأصول المرجحة بالمخاطر (مليون دولار)", 50.0, min=0),
+        F("sme_min_share", "Minimum SME share", "الحد الأدنى لحصة المنشآت الصغيرة", 0.25, min=0, max=1, step=0.01),
+        F("funding_cost", "Funding cost ρ", "تكلفة التمويل ρ", 0.045, "objective", min=0, max=0.3, step=0.001),
+    ],
+    "M3.triage": [
+        F("n_alerts", "Open alerts", "التنبيهات المفتوحة", 300, "parameters", min=10, max=100000, step=10),
+        F("n_analysts", "Analysts on shift", "المحللون المناوبون", 15, "parameters", min=1, max=300, step=1),
+        F("capacity_multiplier", "Analyst-hours multiplier", "مضاعف ساعات المحللين", 1.0, min=0.1, max=10, step=0.1),
+        F("horizon_hours", "Planning horizon (h)", "أفق التخطيط (ساعة)", 24, "parameters", min=1, max=168),
+    ],
+    "M4.schedule": [
+        F("n_institutions", "Supervised institutions", "المؤسسات الخاضعة للرقابة", 60, "parameters", min=5, max=300, step=1),
+        F("n_teams", "Inspection teams", "فرق التفتيش", 15, "parameters", min=1, max=60, step=1),
+        F("discount", "Earliness reward δ (per month)", "مكافأة التبكير δ (شهريًا)", 0.04, "objective", min=0, max=0.5, step=0.01),
+        F("min_risk_discretionary", "Min. risk score for discretionary inspection", "أدنى درجة مخاطر للتفتيش الاختياري", 35.0, min=0, max=100),
+        F("mu", "Change penalty μ (re-plan)", "عقوبة التغيير μ (إعادة التخطيط)", 5.0, "objective", min=0),
+    ],
+    "STUDIO.credit_stress": [
+        F("n_banks", "Banks", "البنوك", 25, "parameters", min=3, max=100, step=1),
+        F("macro_shift", "Systematic factor shift (σ)", "إزاحة العامل النظامي (σ)", -1.0, "parameters", min=-5, max=2, step=0.1),
+    ],
+    "STUDIO.deposit_run": [F("n_banks", "Banks", "البنوك", 25, "parameters", min=3, max=100, step=1)],
+    "STUDIO.contagion": [
+        F("n_banks", "Banks", "البنوك", 25, "parameters", min=3, max=100, step=1),
+        F("external_shock_pct", "External asset shock (%)", "صدمة الأصول الخارجية (%)", 0.0, "parameters", min=0, max=50),
+    ],
+    "STUDIO.reverse_stress": [
+        F("n_banks", "Banks", "البنوك", 25, "parameters", min=3, max=100, step=1),
+        F("threshold_pct_capital", "System P99 loss threshold (% of capital)", "عتبة خسارة P99 للنظام (% من رأس المال)", 50.0,
+          "parameters", min=1, max=200),
+    ],
+}
+
+
+def defaults(module: str) -> dict[str, Any]:
+    return {f["key"]: f["default"] for f in FORM_SPECS.get(module, [])}
+
+
+@dataclass
+class Ctx:
+    params: dict[str, Any]
+    shocks: list[dict[str, Any]]
+    seed: int
+    paths: int
+    policy: SolverPolicy
+    shadow: bool = False
+
+    def shock(self, kind: str) -> dict[str, Any] | None:
+        return next((s for s in self.shocks if s["type"] == kind), None)
+
+
+@dataclass
+class ModuleHandler:
+    inputs: Callable[[Ctx], dict[str, Any]]
+    compute: Callable[[Ctx, dict[str, Any]], dict[str, Any]]
+    dq_entity: str | None = None
+    dq_frame: str | None = None
+
+
+def _ok(errs: list[str]) -> dict[str, Any]:
+    return {"passed": not errs, "errors": errs}
+
+
+# ------------------------------------------------------------------------------------------------ M1
+def _m1_buffer_inputs(c: Ctx) -> dict[str, Any]:
+    return {"flow_history": syn.intraday_flow_history(seed=7)}
+
+
+def _m1_buffer(c: Ctx, inp: dict[str, Any]) -> dict[str, Any]:
+    p = c.params
+    model = "seasonal_naive" if c.shadow else p["forecast_model"]
+    fc = f_liq.forecast_participant(p["institution_id"], seed=7, model=model)
+    spike = c.shock("payment_spike")
+    run = c.shock("deposit_run")
+    vol = (spike or {}).get("volume_multiplier", 1.0)
+    if run:
+        vol *= 1 + np.mean(list(run["run_pct_by_segment"].values()) or [0]) / 100
+    paths = f_liq.sample_ncp_paths(fc, c.paths, c.seed, volume_shock=vol)
+    b = m1.minimum_buffer(paths, float(p["alpha"]))
+    p50_ncp = np.cumsum(fc.inflow[0.5] - fc.outflow[0.5] * vol)
+    bcbs = m1.bcbs248_indicators(p50_ncp, b["buffer"], fc.outflow[0.5] * vol, fc.inflow[0.5], float(fc.outflow[0.5][:10].sum()) * 0.1)
+    rule = float(p["rule_based_buffer"])
+    # back-test style check of the rule-based buffer on the same paths
+    L = np.maximum(np.max(-paths, axis=1), 0)
+    saving = rule - b["buffer"]
+    return {
+        "headline": {"en": f"Hold {b['buffer']:.2f}m: settlement-failure probability ≤ {p['alpha']:.2%}",
+                     "ar": f"الاحتفاظ بـ {b['buffer']:.2f} مليون: احتمال فشل التسوية ≤ {p['alpha']:.2%}"},
+        "kpis": [K("buffer", "Minimum buffer", "الحد الأدنى للاحتياطي", b["buffer"], "USD m", "lower"),
+                 K("rule_buffer", "Rule-based buffer", "الاحتياطي القائم على القواعد", rule, "USD m"),
+                 K("saving_pct", "Buffer change vs rule", "التغير مقارنة بالقاعدة", -100 * saving / rule if rule else 0, "%", "lower"),
+                 K("rule_breach_prob", "Breach probability at rule buffer", "احتمال التجاوز عند احتياطي القاعدة",
+                   float((L > rule).mean()), "prob", "lower"),
+                 K("p99_need", "P99 peak liquidity need", "ذروة الحاجة للسيولة P99", b["peak_need_percentiles"]["P99"], "USD m")],
+        "results": {"buffer": b, "forecast": fc.to_dict(), "bcbs248": bcbs, "volume_shock": vol,
+                    "ncp_fan": {q: np.round(np.percentile(paths, q, axis=0), 3).tolist() for q in (1, 5, 50, 95, 99)}},
+        "binding_constraints": [{"family": "settlement-failure probability", "limit": p["alpha"],
+                                 "detail": "Buffer is the (1-α) quantile of peak liquidity need"}],
+        "invariants": _ok([] if b["breach_probability"] <= float(p["alpha"]) + 1e-12 else ["breach probability above α"]),
+        "recommendation": {"title": f"Intraday buffer for {p['institution_id']}: {b['buffer']:.2f}m"},
+    }
+
+
+def _m1_schedule_inputs(c: Ctx) -> dict[str, Any]:
+    return {"payments": syn.queued_payments(int(c.params["n_payments"]), seed=c.seed % 10_000)}
+
+
+def _m1_schedule(c: Ctx, inp: dict[str, Any]) -> dict[str, Any]:
+    p = c.params
+    fc = f_liq.forecast_participant(p["institution_id"], seed=7)
+    r = m1.schedule_payments(inp["payments"], fc.inflow[0.5], base_outflow=fc.outflow[0.5] * 0.5,
+                             opening_balance=float(p["opening_balance"]), intraday_credit=float(p["intraday_credit"]),
+                             gamma=float(p["gamma"]), policy=c.policy)
+    if "peak_usage" not in r:
+        return {"status": "infeasible", "headline": {"en": r.get("explanation", "Infeasible"), "ar": "لا يوجد جدول ممكن ضمن حد الائتمان"},
+                "kpis": [], "results": r, "binding_constraints": [], "invariants": _ok([])}
+    errs = [f"{s['payment_id']} outside window" for s in r["schedule"] if not s["earliest"] <= s["release_bucket"] <= s["deadline"]]
+    return {
+        "headline": {"en": f"Peak liquidity usage cut by {r['peak_reduction_pct']:.1f}% vs first-in-first-out",
+                     "ar": f"خفض ذروة استخدام السيولة بنسبة {r['peak_reduction_pct']:.1f}% مقارنة بالأسبقية في الوصول"},
+        "kpis": [K("peak", "Peak usage", "ذروة الاستخدام", r["peak_usage"], "USD m", "lower"),
+                 K("fifo_peak", "FIFO peak usage", "ذروة الاستخدام (FIFO)", r["baseline_peak_usage_fifo"], "USD m"),
+                 K("reduction", "Reduction", "الخفض", r["peak_reduction_pct"], "%", "higher"),
+                 K("delayed", "Payments delayed", "المدفوعات المؤجلة", sum(1 for s in r["schedule"] if s["delayed_buckets"] > 0), "")],
+        "results": r,
+        "binding_constraints": ([{"family": "intraday credit limit", "limit": p["intraday_credit"]}] if r["credit_limit_binding"] else [])
+        + [{"family": "peak usage", "buckets": r["peak_buckets"]}],
+        "invariants": _ok(errs),
+        "recommendation": {"title": f"Release schedule for {len(r['schedule'])} queued payments"},
+    }
+
+
+def _m1_reroute_inputs(c: Ctx) -> dict[str, Any]:
+    seg = syn.demand_segments(int(c.params["n_institutions"]), seed=7)
+    spike = c.shock("payment_spike")
+    if spike:
+        types = spike.get("payment_types") or list(m1.NATIVE)
+        seg.loc[seg.payment_type.isin(types), "volume"] *= float(spike["volume_multiplier"])
+    return {"segments": seg, "channels": syn.channels()}
+
+
+def _m1_reroute(c: Ctx, inp: dict[str, Any]) -> dict[str, Any]:
+    p = c.params
+    o = c.shock("provider_outage") or {"channel_ids": ["IPS-X"], "start_hour": 0, "duration_hours": 48,
+                                       "surviving_capacity_haircut": 1.0}
+    hours = set(range(int(o["start_hour"]), min(48, int(o["start_hour"]) + int(o["duration_hours"]))))
+    ri = m1.RerouteInputs(inp["segments"], inp["channels"], {ch: hours for ch in o["channel_ids"]},
+                          lam=float(p["lambda_operational_cost"]), allow_extra_capacity=bool(p["allow_extra_capacity"]),
+                          extra_capacity_unit_cost=float(p["extra_capacity_unit_cost"]),
+                          capacity_haircut=float(o.get("surviving_capacity_haircut", 1.0)))
+    r = m1.reroute(ri, c.policy)
+    if "plan" not in r:
+        return {"status": "infeasible", "headline": {"en": r.get("explanation", ""), "ar": "تعذر توجيه المدفوعات الحرجة بالسعة المتبقية"},
+                "kpis": [], "results": r, "binding_constraints": [], "invariants": _ok([])}
+    extra = m1.minimum_extra_capacity(ri, c.policy)
+    seg = inp["segments"]
+    avg_val = seg.drop_duplicates("payment_type").set_index("payment_type").avg_value_musd.to_dict()
+    load_bt = r.pop("_load_by_type")
+    unr_bt = r.pop("_unrouted_by_type")
+    cap = {ch: np.array(v) for ch, v in r["channel_capacity"].items()}
+    mc = sim.reroute_monte_carlo(load_bt, unr_bt, cap, avg_val, paths=c.paths, seed=c.seed)
+    des = sim.payment_queue_des({ch: np.array(v) for ch, v in r["channel_load"].items()}, cap, seed=c.seed)
+    crit_unrouted = r["unrouted"]["by_priority"].get("critical", {}).get("volume", 0.0)
+    errs = [f"channel {ch} over capacity at hour {t}" for ch in cap for t, (l, k) in enumerate(zip(r["channel_load"][ch], cap[ch]))
+            if l > k + 1e-3]
+    if crit_unrouted > 1e-6:
+        errs.append("critical-priority volume left unrouted")
+    r["minimum_extra_capacity"] = extra
+    r["monte_carlo"] = mc
+    r["des_replay"] = des
+    r["outage"] = {"channels": o["channel_ids"], "start_hour": o["start_hour"], "duration_hours": o["duration_hours"]}
+    return {
+        "headline": {"en": f"{100 * r['priority_volume_routable_share']:.1f}% of priority volume has a feasible reroute; "
+                           f"{r['unrouted']['volume']:,.0f} transactions unroutable",
+                     "ar": f"{100 * r['priority_volume_routable_share']:.1f}% من حجم المدفوعات ذات الأولوية لها مسار بديل ممكن؛ "
+                           f"{r['unrouted']['volume']:,.0f} معاملة دون مسار"},
+        "kpis": [K("disrupted_volume", "Disrupted volume", "الحجم المتأثر", r["disrupted"]["volume"], "txns"),
+                 K("disrupted_value", "Disrupted value", "القيمة المتأثرة", r["disrupted"]["value_musd"], "USD m"),
+                 K("priority_routable", "Priority volume rerouted", "المدفوعات ذات الأولوية المعاد توجيهها",
+                   100 * r["priority_volume_routable_share"], "%", "higher"),
+                 K("unrouted", "Unroutable volume", "الحجم غير القابل للتوجيه", r["unrouted"]["volume"], "txns", "lower"),
+                 K("min_extra_capacity", "Min. extra capacity to clear all", "أدنى سعة إضافية لتصفية الكل",
+                   extra.get("total_extra_capacity_per_hour", 0.0), "txns/h"),
+                 K("mc_unrouted_p95", "Unroutable volume P95 (Monte Carlo)", "الحجم غير الموجه P95 (مونت كارلو)",
+                   mc["unrouted_volume"]["P95"], "txns", "lower")],
+        "results": r,
+        "binding_constraints": r["binding_constraints"],
+        "invariants": _ok(errs),
+        "recommendation": {"title": f"Contingency reroute plan: outage of {', '.join(o['channel_ids'])} for {o['duration_hours']}h"},
+    }
+
+
+# ------------------------------------------------------------------------------------------------ M2
+def _m2_inputs(c: Ctx) -> dict[str, Any]:
+    n = int(c.params["n_applications"])
+    apps = syn.loan_applications(n, max(20, n // 5), seed=7)
+    return {"applications": apps, "exposures": syn.obligor_exposures(apps, seed=7)}
+
+
+def _m2(c: Ctx, inp: dict[str, Any]) -> dict[str, Any]:
+    p = c.params
+    apps = f_credit.score(inp["applications"])
+    sh = c.shock("pd_lgd_shift")
+    if sh:
+        apps["pd"] = np.clip(apps["pd"] * float(sh["pd_multiplier"]), 1e-5, 0.999)
+        apps["lgd"] = np.clip(apps["lgd"] + float(sh["lgd_add"]), 0.01, 0.99)
+    mac = c.shock("macro_shock")
+    if mac:
+        z = MacroShock(**mac).systematic_factor_shift()
+        apps["pd"] = np.clip(sim.vasicek_conditional_pd(apps["pd"].to_numpy(), np.full(len(apps), 0.12), np.full(len(apps), z)), 1e-5, 0.999)
+    lim = m2.CreditLimits(budget=float(p["budget"]), el_max=float(p["el_max"]), sector_cap=float(p["sector_cap"]),
+                          region_cap=float(p["region_cap"]), single_obligor_limit=float(p["single_obligor_limit"]),
+                          rwa_max=float(p["rwa_max"]), sme_min_share=float(p["sme_min_share"]),
+                          funding_cost=float(p["funding_cost"]), locked=dict(p.get("locked", {})))
+    r = m2.optimize(apps, lim, inp["exposures"], c.policy, frontier_points=6 if len(apps) <= 2000 else 0)
+    if "summary" not in r:
+        return {"status": "infeasible", "headline": {"en": r.get("explanation", ""), "ar": "لا يوجد توزيع يحقق جميع الحدود"},
+                "kpis": [], "results": r, "binding_constraints": [], "invariants": _ok([])}
+    s = r["summary"]
+    errs = []
+    if s["funded_amount"] > lim.budget + 1e-6:
+        errs.append("budget exceeded")
+    if s["expected_loss"] > lim.el_max + 1e-6:
+        errs.append("expected-loss limit exceeded")
+    if any(v > lim.sector_cap * s["funded_amount"] + 1e-6 for v in s["by_sector"].values()):
+        errs.append("sector cap exceeded")
+    return {
+        "headline": {"en": f"Fund {s['funded_count']} loans ({s['funded_amount']:.1f}m): risk-adjusted return "
+                           f"{s['expected_risk_adjusted_return']:.3f}m, {r.get('uplift_vs_baseline_pct', 0):+.1f}% vs deal-by-deal",
+                     "ar": f"تمويل {s['funded_count']} قرضًا ({s['funded_amount']:.1f} مليون): عائد معدل بالمخاطر "
+                           f"{s['expected_risk_adjusted_return']:.3f} مليون، {r.get('uplift_vs_baseline_pct', 0):+.1f}% مقارنة بقرار كل صفقة منفردة"},
+        "kpis": [K("return", "Expected risk-adjusted return", "العائد المتوقع المعدل بالمخاطر", s["expected_risk_adjusted_return"], "USD m", "higher"),
+                 K("uplift", "Uplift vs deal-by-deal", "التحسن مقارنة بقرار كل صفقة", r.get("uplift_vs_baseline_pct", 0), "%", "higher"),
+                 K("funded", "Funded amount", "المبلغ الممول", s["funded_amount"], "USD m"),
+                 K("el", "Expected loss", "الخسارة المتوقعة", s["expected_loss"], "USD m", "lower"),
+                 K("sme_share", "SME share", "حصة المنشآت الصغيرة", 100 * s["sme_share"], "%"),
+                 K("islamic_share", "Islamic products share", "حصة المنتجات الإسلامية",
+                   100 * sum(v for k, v in s["by_product"].items() if k in syn.ISLAMIC) / s["funded_amount"] if s["funded_amount"] else 0, "%")],
+        "results": r,
+        "binding_constraints": r["binding_constraints"],
+        "invariants": _ok(errs),
+        "recommendation": {"title": f"Lending allocation: {s['funded_count']} loans, {s['funded_amount']:.1f}m"},
+    }
+
+
+# ------------------------------------------------------------------------------------------------ M3
+def _m3_inputs(c: Ctx) -> dict[str, Any]:
+    an = syn.analysts(int(c.params["n_analysts"]), seed=7)
+    an["capacity_hours"] = an["capacity_hours"] * float(c.params["capacity_multiplier"])
+    return {"alerts": syn.aml_alerts(int(c.params["n_alerts"]), seed=c.seed % 10_000), "analysts": an}
+
+
+def _m3(c: Ctx, inp: dict[str, Any]) -> dict[str, Any]:
+    al = f_aml.score(inp["alerts"])
+    an = inp["analysts"]
+    r = m3.triage(al, an, horizon_h=float(c.params["horizon_hours"]), policy=c.policy, seed=c.seed % 1000)
+    if "assignments" not in r:
+        e = r["escalation"]
+        return {"status": "infeasible",
+                "headline": {"en": f"Escalation: mandatory alerts need {e['mandatory_hours']}h but only {e['capacity_hours']}h "
+                                   f"available (shortfall {e['shortfall_hours']}h). No mandatory alert was dropped.",
+                             "ar": f"تصعيد: التنبيهات الإلزامية تحتاج {e['mandatory_hours']} ساعة والمتاح {e['capacity_hours']} ساعة "
+                                   f"(عجز {e['shortfall_hours']} ساعة). لم يتم إسقاط أي تنبيه إلزامي."},
+                "kpis": [K("shortfall", "Analyst-hour shortfall", "عجز ساعات المحللين", e["shortfall_hours"], "h")],
+                "results": r, "binding_constraints": [], "invariants": _ok([])}
+    errs = m3.check_invariants(r, al, an)
+    return {
+        "headline": {"en": f"Work {r['selected_count']} alerts today ({r['selected_mandatory']} mandatory): "
+                           f"{r['uplift_expected_true_positives_pct']:+.0f}% expected true positives vs FIFO",
+                     "ar": f"معالجة {r['selected_count']} تنبيهًا اليوم ({r['selected_mandatory']} إلزامية): "
+                           f"{r['uplift_expected_true_positives_pct']:+.0f}% حالات مشبوهة متوقعة مقارنة بالأسبقية"},
+        "kpis": [K("selected", "Alerts selected", "التنبيهات المختارة", r["selected_count"], ""),
+                 K("mandatory", "Mandatory alerts covered", "التنبيهات الإلزامية المغطاة",
+                   f"{r['selected_mandatory']}/{r['capacity']['mandatory_alerts']}", ""),
+                 K("exp_tp", "Expected true positives", "الحالات المشبوهة المتوقعة", r["expected_true_positives"], "", "higher"),
+                 K("uplift", "Uplift vs FIFO", "التحسن مقارنة بالأسبقية", r["uplift_expected_true_positives_pct"], "%", "higher"),
+                 K("escalations", "SLA escalations", "تصعيدات اتفاقية مستوى الخدمة", len(r["sla_escalations"]), "", "lower")],
+        "results": r,
+        "binding_constraints": r["binding_constraints"],
+        "invariants": _ok(errs),
+        "recommendation": {"title": f"AML work queue: {r['selected_count']} alerts across {len(an)} analysts"},
+    }
+
+
+# ------------------------------------------------------------------------------------------------ M4
+def _m4_inputs(c: Ctx) -> dict[str, Any]:
+    return {"institutions": syn.supervised_institutions(int(c.params["n_institutions"]), seed=7),
+            "teams": syn.inspection_teams(int(c.params["n_teams"]), seed=7)}
+
+
+def _m4(c: Ctx, inp: dict[str, Any]) -> dict[str, Any]:
+    p = c.params
+    ins = f_sup.score(inp["institutions"])
+    prev = {k: tuple(v) for k, v in (p.get("previous_plan") or {}).items()}
+    r = m4.plan(ins, inp["teams"], discount=float(p["discount"]), mu=float(p["mu"]), previous=prev or None,
+                frozen_months=int(p.get("frozen_months", 0)), min_risk_discretionary=float(p["min_risk_discretionary"]),
+                policy=c.policy, seed=c.seed % 1000)
+    if "calendar" not in r:
+        return {"status": "infeasible", "headline": {"en": r["explanation"]["reason"], "ar": "لا يمكن الوفاء بجميع دورات التفتيش الإلزامية"},
+                "kpis": [], "results": r, "binding_constraints": [], "invariants": _ok([])}
+    errs = m4.check_invariants(r, ins, inp["teams"])
+    r["risk_scores"] = ins[["institution_id", "type", "risk_score", "composite_rating", "p_downgrade_12m"]
+                          + [c_ for c_ in ins.columns if c_.startswith("rating_")]].to_dict(orient="records")
+    full_util = [u for u in r["team_utilisation"] if u["used_days"] >= u["capacity_days"] * 0.95 and u["used_days"] > 0]
+    return {
+        "headline": {"en": f"{r['inspections']} inspections; {100 * r['top_quartile_share_of_days']:.0f}% of examiner days on the "
+                           f"top-risk quartile; all {r['mandatory_due']} mandatory cycles met",
+                     "ar": f"{r['inspections']} مهمة تفتيش؛ {100 * r['top_quartile_share_of_days']:.0f}% من أيام المفتشين للربع الأعلى مخاطرة؛ "
+                           f"تم الوفاء بجميع الدورات الإلزامية ({r['mandatory_due']})"},
+        "kpis": [K("inspections", "Inspections planned", "مهام التفتيش المخططة", r["inspections"], ""),
+                 K("top_quartile", "Examiner days on top-risk quartile", "أيام المفتشين للربع الأعلى مخاطرة",
+                   100 * r["top_quartile_share_of_days"], "%", "higher"),
+                 K("baseline", "Fixed-cycle baseline", "خط الأساس (الدورة الثابتة)",
+                   100 * r["fixed_cycle_baseline"]["top_quartile_share_of_days"], "%"),
+                 K("mandatory_met", "Mandatory cycles met", "الدورات الإلزامية المنجزة", r["mandatory_met"], ""),
+                 K("examiner_days", "Examiner days", "أيام المفتشين", r["examiner_days"], "days")],
+        "results": r,
+        "binding_constraints": [{"family": "team capacity", "team_id": u["team_id"], "month": u["month"]} for u in full_util[:25]],
+        "invariants": _ok(errs),
+        "recommendation": {"title": f"Risk-based inspection calendar: {r['inspections']} inspections over 12 months"},
+    }
+
+
+# -------------------------------------------------------------------------------------------- Studio
+def _system_inputs(c: Ctx) -> dict[str, Any]:
+    s = syn.banking_system(int(c.params["n_banks"]), seed=7)
+    return {"banks": s.banks, "loan_book": s.loan_book, "deposit_segments": s.deposit_segments,
+            "exposures": pd.DataFrame(s.exposures, columns=s.banks.institution_id, index=s.banks.institution_id)}
+
+
+def _system(inp: dict[str, Any]) -> syn.BankingSystem:
+    return syn.BankingSystem(inp["banks"], inp["exposures"].to_numpy(), inp["loan_book"], inp["deposit_segments"])
+
+
+def _credit_stress_args(c: Ctx) -> dict[str, float]:
+    shift = float(c.params.get("macro_shift", 0.0))
+    mac = c.shock("macro_shock")
+    if mac:
+        shift = MacroShock(**mac).systematic_factor_shift()
+    sh = c.shock("pd_lgd_shift") or {}
+    return {"macro_shift": shift, "pd_multiplier": float(sh.get("pd_multiplier", 1.0)), "lgd_add": float(sh.get("lgd_add", 0.0))}
+
+
+def _studio_credit(c: Ctx, inp: dict[str, Any]) -> dict[str, Any]:
+    s = _system(inp)
+    args = _credit_stress_args(c)
+    r = sim.credit_loss_mc(s, paths=c.paths, seed=c.seed, **args)
+    cap = float(s.banks.capital.sum())
+    weak = [b for b in r["per_bank"] if b["p_capital_depletion"] > 0.01]
+    return {
+        "headline": {"en": f"System P99 credit loss {r['system']['P99']:.0f}m ({100 * r['system']['P99'] / cap:.1f}% of capital); "
+                           f"{len(weak)} banks with >1% probability of capital depletion",
+                     "ar": f"خسارة الائتمان للنظام عند P99 تبلغ {r['system']['P99']:.0f} مليون ({100 * r['system']['P99'] / cap:.1f}% من رأس المال)؛ "
+                           f"{len(weak)} بنوك باحتمال استنزاف رأس المال >1%"},
+        "kpis": [K("p50", "System loss P50", "خسارة النظام P50", r["system"]["P50"], "USD m"),
+                 K("p95", "System loss P95", "خسارة النظام P95", r["system"]["P95"], "USD m"),
+                 K("p99", "System loss P99", "خسارة النظام P99", r["system"]["P99"], "USD m", "lower"),
+                 K("weak", "Banks at risk of capital depletion", "بنوك معرضة لاستنزاف رأس المال", len(weak), "", "lower")],
+        "results": r | {"shock": args}, "binding_constraints": [], "invariants": _ok([]),
+        "recommendation": {"title": "Macro-to-credit stress result"},
+    }
+
+
+def _studio_deposit(c: Ctx, inp: dict[str, Any]) -> dict[str, Any]:
+    run = c.shock("deposit_run") or {"run_pct_by_segment": {"retail_less_stable": 15.0, "corporate": 20.0}, "horizon_days": 5}
+    r = sim.deposit_run(_system(inp), run_pct_by_segment=run["run_pct_by_segment"], days=int(run["horizon_days"]),
+                        paths=c.paths, seed=c.seed)
+    return {
+        "headline": {"en": f"{r['banks_with_shortfall_P99']} banks show an HQLA shortfall at P99 over {r['horizon_days']} days",
+                     "ar": f"{r['banks_with_shortfall_P99']} بنوك تظهر عجزًا في الأصول السائلة عالية الجودة عند P99 خلال {r['horizon_days']} أيام"},
+        "kpis": [K("banks_short", "Banks with P99 shortfall", "بنوك بعجز عند P99", r["banks_with_shortfall_P99"], "", "lower"),
+                 K("max_gap", "Largest P99 liquidity gap", "أكبر فجوة سيولة P99", max(b["liquidity_gap_P99"] for b in r["per_bank"]), "USD m", "lower")],
+        "results": r | {"shock": run}, "binding_constraints": [], "invariants": _ok([]),
+        "recommendation": {"title": "Deposit-run stress result"},
+    }
+
+
+def _studio_contagion(c: Ctx, inp: dict[str, Any]) -> dict[str, Any]:
+    fail = (c.shock("institution_failure") or {}).get("institution_ids", ["BANK01"])
+    r = sim.contagion(_system(inp), failed=fail, external_shock_pct=float(c.params.get("external_shock_pct", 0.0)), seed=c.seed)
+    return {
+        "headline": {"en": f"Failure of {', '.join(fail)}: {r['defaults']} defaults, {len(r['affected'])} institutions affected, "
+                           f"system DebtRank {r['system_debtrank']:.3f}",
+                     "ar": f"تعثر {', '.join(fail)}: {r['defaults']} حالات تعثر، {len(r['affected'])} مؤسسات متأثرة، "
+                           f"مؤشر DebtRank للنظام {r['system_debtrank']:.3f}"},
+        "kpis": [K("defaults", "Defaults (Eisenberg-Noe)", "حالات التعثر (آيزنبرغ-نوي)", r["defaults"], "", "lower"),
+                 K("affected", "Institutions affected", "المؤسسات المتأثرة", len(r["affected"]), "", "lower"),
+                 K("debtrank", "System DebtRank", "مؤشر DebtRank للنظام", r["system_debtrank"], "", "lower"),
+                 K("shortfall", "Interbank payment shortfall", "عجز المدفوعات بين البنوك", r["system_payment_shortfall"], "USD m", "lower")],
+        "results": r | {"failed": fail}, "binding_constraints": [], "invariants": _ok([]),
+        "recommendation": {"title": f"Contagion analysis: failure of {', '.join(fail)}"},
+    }
+
+
+def _studio_reverse(c: Ctx, inp: dict[str, Any]) -> dict[str, Any]:
+    s = _system(inp)
+    cap = float(s.banks.capital.sum())
+    thr = float(c.params["threshold_pct_capital"]) / 100 * cap
+    paths = min(c.paths, 4000)
+    r = sim.reverse_stress(lambda k: sim.credit_loss_mc(s, paths=paths, seed=c.seed, macro_shift=-k)["system"]["P99"],
+                           thr, 0.0, 6.0, tol=0.01)
+    msg_en = (f"Smallest downturn breaking the threshold: systematic factor −{r['breaking_shock']:.2f}σ"
+              if r["found"] else "No shock up to −6σ breaks the threshold")
+    msg_ar = (f"أصغر ركود يتجاوز العتبة: العامل النظامي −{r['breaking_shock']:.2f}σ" if r["found"] else "لا توجد صدمة حتى −6σ تتجاوز العتبة")
+    return {"headline": {"en": msg_en, "ar": msg_ar},
+            "kpis": [K("shock", "Breaking shock (σ)", "الصدمة الحرجة (σ)", r["breaking_shock"] or 0, "σ"),
+                     K("threshold", "Loss threshold", "عتبة الخسارة", thr, "USD m")],
+            "results": r | {"threshold": thr}, "binding_constraints": [], "invariants": _ok([]),
+            "recommendation": {"title": "Reverse stress test"}}
+
+
+HANDLERS: dict[str, ModuleHandler] = {
+    "M1.buffer": ModuleHandler(_m1_buffer_inputs, _m1_buffer),
+    "M1.schedule": ModuleHandler(_m1_schedule_inputs, _m1_schedule),
+    "M1.outage_reroute": ModuleHandler(_m1_reroute_inputs, _m1_reroute),
+    "M2.allocation": ModuleHandler(_m2_inputs, _m2, "loan_application", "applications"),
+    "M3.triage": ModuleHandler(_m3_inputs, _m3, "aml_alert", "alerts"),
+    "M4.schedule": ModuleHandler(_m4_inputs, _m4, "prudential_indicator", "institutions"),
+    "STUDIO.credit_stress": ModuleHandler(_system_inputs, _studio_credit),
+    "STUDIO.deposit_run": ModuleHandler(_system_inputs, _studio_deposit),
+    "STUDIO.contagion": ModuleHandler(_system_inputs, _studio_contagion),
+    "STUDIO.reverse_stress": ModuleHandler(_system_inputs, _studio_reverse),
+}
+
+
+def data_quality(module: str, inputs: dict[str, Any]) -> dict[str, Any] | None:
+    h = HANDLERS[module]
+    if not h.dq_entity or not h.dq_frame:
+        return None
+    return run_rules(inputs[h.dq_frame], DEFAULT_RULES[h.dq_entity])

@@ -1,0 +1,28 @@
+# Local / SIT stack: QARAR on PostgreSQL 16. Synthetic data only — never point DEV at production data.
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: qarar
+      POSTGRES_USER: qarar
+      POSTGRES_PASSWORD: qarar-dev-only
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U qarar"]
+      interval: 5s
+      retries: 20
+  qarar:
+    build: .
+    depends_on:
+      db: { condition: service_healthy }
+    environment:
+      QARAR_DATABASE_URL: postgresql+psycopg://qarar:qarar-dev-only@db:5432/qarar
+      QARAR_EDITION: regulator          # or: bank
+      QARAR_AUTH_MODE: dev              # use oidc with Keycloak outside DEV
+      QARAR_PSEUDONYM_KEY: change-me-in-vault
+      # QARAR_LLM_BASE_URL: http://vllm:8000   # optional locally hosted LLM (OpenAI-compatible)
+    ports: ["8000:8000"]
+    volumes: [snapshots:/data]
+volumes:
+  pgdata:
+  snapshots:
