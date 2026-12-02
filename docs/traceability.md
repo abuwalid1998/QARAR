@@ -16,10 +16,10 @@ simplification, **Planned** = not yet started. Must (M) requirements come first 
 | BR-CORE-07 | M | Done | `decisions/service.py` | 1–3 levels per module. |
 | BR-CORE-08 | M | Done | `decisions/service.py` | Amend/reject need ≥10-character justification; overrides stored. |
 | BR-CORE-09 | M | Done | `audit/service.py`, `/audit/lineage/{rec}` | Hash-chained; tamper test in suite. |
-| BR-CORE-10 | M | Partial | `core/security.py`, `api/routes.py` | RBAC + institution ABAC. OPA and Keycloak OIDC are planned. |
+| BR-CORE-10 | M | Done | `core/security.py`, `core/oidc.py` | Keycloak OIDC (JWKS, MFA from `amr`/`acr`), RBAC + institution ABAC. Policies are enforced in code; externalising them to OPA is planned. |
 | BR-CORE-11 | M | Done | `frontend/src/i18n`, `format.ts` | Full AR/EN, RTL, Arabic-Indic digits. |
-| BR-CORE-12 | S | Partial | `format.ts` | Hijri date shown next to Gregorian; business-day calendar planned. |
-| BR-CORE-13 | S | Partial | `GET /notifications` | In-app; e-mail adapter planned. |
+| BR-CORE-12 | S | Done | `core/calendar.py`, `/calendar` | Configurable weekend and payment hours; Gregorian and Umm al-Qura Hijri holidays; Hijri dates in the UI. |
+| BR-CORE-13 | S | Done | `notify/service.py` | Run completed, approval requests (never to the maker), decisions, scheduled reports, threshold breaches; SMTP outbox with attached packs. |
 | BR-CORE-14 | C | Planned | | Python model SDK. |
 
 ## Scenario & Stress Studio
@@ -38,13 +38,13 @@ simplification, **Planned** = not yet started. Must (M) requirements come first 
 
 | ID | P | Status | Notes |
 | --- | --- | --- | --- |
-| BR-LPR-01 | M | Partial | Hourly P10/P50/P90 for the next day; 15-minute buckets and 5-day horizon planned. |
+| BR-LPR-01 | M | Done | P10/P50/P90 in 15/30/60-minute buckets for 1–5 business days (recursive lags). |
 | BR-LPR-02 | M | Done | B3.1(a). |
 | BR-LPR-03 | M | Done | B3.1(b) MILP vs FIFO baseline. |
 | BR-LPR-04 | M | Done | B3.1(c) LP with capacity duals; critical volume never unrouted. |
 | BR-LPR-05 | M | Done | Unroutable volume + minimum extra capacity LP. |
 | BR-LPR-06 | S | Done | BCBS 248 indicators from the same forecast. |
-| BR-LPR-07 | S | Planned | System-wide liquidity heat map. |
+| BR-LPR-07 | S | Done | `M1.system_heatmap`: usage quantile vs available liquidity per participant and hour, correlated paths (Regulator Edition). |
 | BR-LPR-08 | C | Planned | Central-bank intraday credit recommendation. |
 | BR-CPO-01 | M | Done | PD, LGD, EAD with reason codes (EN/AR). |
 | BR-CPO-02/03 | M | Done | B3.2 MILP: budget, EL, sector, region, obligor (with existing exposure), RWA. |
@@ -56,7 +56,8 @@ simplification, **Planned** = not yet started. Must (M) requirements come first 
 | BR-AML-02/03 | M | Done | CP-SAT; infeasible-by-design with shortfall report, never drops mandatory alerts. |
 | BR-AML-04 | M | Done | Skill, language, conflict-of-interest eligibility. Workload balance comes through capacity. |
 | BR-AML-05 | M | Done | Urgency weight rises toward SLA; SLA escalation list. |
-| BR-AML-06/07 | S | Planned | Linked-alert case grouping; quality tracking. |
+| BR-AML-06 | S | Done | Linked alerts grouped into cases via the transaction network; one analyst per case. |
+| BR-AML-07 | S | Done | `M3.quality_backtest`: hit rate, false-positive rate, confirmed coverage in SLA, SLA breaches vs FIFO. |
 | BR-SUP-01 | M | Done | CAMELS + IT composite, early-warning probability. |
 | BR-SUP-02/03 | M | Done | CP-SAT calendar, mandatory windows, skills, no-overlap team capacity. |
 | BR-SUP-04 | S | Done | `previous_plan` + change penalty μ + frozen months. |
@@ -74,12 +75,15 @@ simplification, **Planned** = not yet started. Must (M) requirements come first 
 | BR-AST-05 | Done | No approve/submit/promote tools; refusal intent. |
 | BR-AST-06 | Done | Deterministic template engine by default; optional local OpenAI-compatible endpoint (vLLM). |
 | BR-AST-07 | Done | Plain-language what-if → draft scenario → user confirms → run. |
-| BR-RPT-01 | Partial | DOCX + print-ready HTML. WeasyPrint PDF planned. |
+| BR-RPT-01 | Done | PDF (WeasyPrint, bundled Arabic font), DOCX and HTML, watermarked. |
 | BR-RPT-02 | Done | Overview with live KPIs and open approvals. |
 | BR-RPT-03 | Done | XLSX and CSV export, audited. |
-| BR-RPT-04 | Planned | Scheduled reports. |
+| BR-RPT-04 | Done | Daily/weekly/monthly schedules on business days; decision packs e-mailed to recipients. |
 | BR-RPT-05 | Partial | The read-only REST API is usable by BI tools. |
 | GOV-01…06 | Done | Approver gate, separate services, explainability, validated-models-only, local inference, hash-chained audit. |
 | NFR-T-10 | Done | Replay digest test. |
 | NFR-T-11 | Done | `/audit/lineage/{rec}` in one call. |
-| NFR-T-15 | Done | 88% line coverage; golden-solution tests per formulation. |
+| NFR-T-15 | Done | 89% line coverage (73 tests); golden-solution tests per formulation. |
+| Editions (§4) | Done | `QARAR_EDITION`: regulator (no M2), bank (no M4, no system heat map), all (development). |
+| B9 deployment | Partial | Dockerfile, Compose, Helm chart (non-root, read-only, default-deny NetworkPolicy). Argo CD app and offline bundle planned. |
+| B7 supply chain | Partial | CycloneDX SBOMs and a Trivy gate in CI. Image signing (cosign) needs a registry and is planned. |

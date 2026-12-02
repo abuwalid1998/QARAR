@@ -61,26 +61,29 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: docker build -t qarar:ci .
-      - name: Smoke test the image (PDF rendering with bundled Arabic font)
+      - name: Smoke test the image (a real run, then a PDF pack with the bundled Arabic font)
         run: |
           docker run -d --name q -p 8000:8000 -e QARAR_SCHEDULER=off qarar:ci
           for i in $(seq 1 60); do curl -sf localhost:8000/health && break; sleep 2; done
           curl -sf localhost:8000/api/v1/meta > /dev/null
+          H="Authorization: Bearer dev:amal.analyst"
+          RID=$(curl -sf -X POST localhost:8000/api/v1/runs -H "$H" -H "Content-Type: application/json" \
+                -d '{"problem":{"module":"M1.buffer"},"monte_carlo_paths":200}' | python3 -c "import sys,json;print(json.load(sys.stdin)['run_id'])")
+          for i in $(seq 1 60); do
+            S=$(curl -sf localhost:8000/api/v1/runs/$RID -H "$H" | python3 -c "import sys,json;print(json.load(sys.stdin)['status'])")
+            [ "$S" != queued ] && [ "$S" != running ] && break; sleep 2; done
+          echo "run $RID: $S"; [ "$S" = succeeded ]
+          curl -sf localhost:8000/api/v1/reports/$RID/decision-pack.pdf -H "$H" -o pack.pdf
+          head -c 5 pack.pdf | grep -q "%PDF-"
           docker logs q | tail -20
+      # Trivy runs from its pinned official image (no third-party action needed).
       - name: Vulnerability scan (Trivy) - fail on fixable critical findings
-        uses: aquasecurity/trivy-action@0.28.0
-        with:
-          image-ref: qarar:ci
-          severity: CRITICAL
-          ignore-unfixed: true
-          exit-code: "1"
-          format: table
-      - name: Image SBOM (CycloneDX, Trivy)
-        uses: aquasecurity/trivy-action@0.28.0
-        with:
-          image-ref: qarar:ci
-          scan-type: image
-          format: cyclonedx
-          output: sbom-image.cdx.json
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$HOME/.cache/trivy:/root/.cache/" \
+            aquasec/trivy:0.56.2 image --scanners vuln --severity CRITICAL --ignore-unfixed --exit-code 1 qarar:ci
+      - name: Image SBOM (CycloneDX)
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$HOME/.cache/trivy:/root/.cache/" -v "$PWD:/out" \
+            aquasec/trivy:0.56.2 image --format cyclonedx --output /out/sbom-image.cdx.json qarar:ci
       - uses: actions/upload-artifact@v4
         with: { name: sbom-image, path: sbom-image.cdx.json }

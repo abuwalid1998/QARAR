@@ -7,8 +7,9 @@
   <img alt="FastAPI" src="https://img.shields.io/badge/API-FastAPI%20%C2%B7%20OpenAPI%203.1-0F5257">
   <img alt="Solvers" src="https://img.shields.io/badge/solvers-HiGHS%20%C2%B7%20OR--Tools%20CP--SAT-D9A21B">
   <img alt="React" src="https://img.shields.io/badge/UI-React%2018%20%C2%B7%20Arabic%20%2F%20English%20RTL-0F5257?logo=react&logoColor=white">
-  <img alt="Tests" src="https://img.shields.io/badge/tests-38%20passing%20%C2%B7%2088%25%20coverage-2E7A4E">
-  <img alt="Deployment" src="https://img.shields.io/badge/deploy-on--prem%20%C2%B7%20air--gapped-15232D">
+  <img alt="Tests" src="https://img.shields.io/badge/tests-73%20passing%20%C2%B7%2089%25%20coverage-2E7A4E">
+  <img alt="Deployment" src="https://img.shields.io/badge/deploy-Helm%20%C2%B7%20on--prem%20%C2%B7%20air--gapped-15232D">
+  <img alt="Identity" src="https://img.shields.io/badge/identity-OIDC%20%C2%B7%20PKCE%20%C2%B7%20MFA-15232D">
 </p>
 
 **QARAR** (قرار, *decision*) is a decision intelligence platform for banks and banking regulators. AI forecasts
@@ -35,7 +36,7 @@ flowchart LR
 
 ## Contents
 
-[What ships](#what-ships) · [See it](#see-it) · [Quick start](#quick-start) · [The flagship drill (UC-01)](#the-flagship-drill-uc-01) ·
+[What ships](#what-ships) · [See it](#see-it) · [Quick start](#quick-start) · [The flagship drill (UC-01)](#the-flagship-drill-uc-01) · [Operations](#operations) ·
 [The mathematics](#the-mathematics) · [Governance in code](#governance-in-code) · [The Assistant](#the-qarar-assistant) ·
 [API](#api) · [Architecture](#architecture) · [Testing](#testing) · [Roadmap](#roadmap)
 
@@ -46,14 +47,17 @@ built-in **synthetic data generator**, so they show what the engines do. They ar
 
 | Module | Decision it optimizes | Engine | Result on synthetic data |
 | --- | --- | --- | --- |
-| **M1 Liquidity & Payment Resilience** | Intraday buffer, large-payment release schedule, rerouting when a payment provider fails | LightGBM quantile forecast → Monte Carlo quantile buffer · release MILP · min-cost-flow LP with capacity duals · SimPy replay | Buffer **22% below** the rule-based level at ≤ 0.1% failure probability; peak usage **−14%** vs FIFO; **100%** of priority volume rerouted in a 48 h provider outage |
+| **M1 Liquidity & Payment Resilience** | Intraday buffer, large-payment release schedule, rerouting when a payment provider fails, system-wide watch-list | LightGBM quantile forecast (15–60 min buckets, 1–5 business days) → Monte Carlo quantile buffer · release MILP · min-cost-flow LP with capacity duals · SimPy replay · correlated system heat map | Buffer **22% below** the rule-based level at ≤ 0.1% failure probability; peak usage **−14%** vs FIFO; **100%** of priority volume rerouted in a 48 h provider outage; heat map flags participants at risk across the system |
 | **M2 Credit Portfolio Optimizer** | Which loans to fund and how much, under budget, expected loss, sector, region, single-obligor, RWA and SME limits | Logistic PD scorecard + LGD model → MILP + ε-constraint efficient frontier · Islamic profit-rate economics | **+68%** expected risk-adjusted return vs deal-by-deal funding at the same budget |
-| **M3 AML Alert Triage** | Which alerts to work today and who works them | Calibrated LightGBM + TreeSHAP → CP-SAT selection & assignment (skills, language, conflicts, SLA urgency) | **+140%** expected true positives vs first-in-first-out; **every** mandatory alert kept |
+| **M3 AML Alert Triage** | Which alerts to work today and who works them | Calibrated LightGBM + TreeSHAP → linked alerts grouped into cases over the transaction network → CP-SAT selection & assignment (skills, language, conflicts, SLA urgency) | **+120%** expected true positives vs first-in-first-out; **every** mandatory alert kept. Back-test over 8 periods: **45%** of later-confirmed suspicious alerts worked in SLA vs **21%** FIFO (OBJ-5 target: +25%) |
 | **M4 Supervisory Planning** | Which institutions to inspect, when, by which team | CAMELS + IT composite risk → CP-SAT calendar with mandatory cycles, skills and team no-overlap | **50%** of examiner days on the top-risk quartile (fixed-cycle baseline: 30%); all mandatory cycles met |
 | **Scenario & Stress Studio** | "What if…?" for any module | Vasicek macro-to-credit MC · deposit-run MC · Eisenberg–Noe + DebtRank · reverse stress (bisection) | Shock library, governed scenarios, side-by-side comparison of up to 4 runs |
 
-Two editions run from the same code: **Regulator Edition** (central banks, FIUs) and **Bank Edition**, chosen with
-`QARAR_EDITION`.
+Two editions run from the same code, chosen with `QARAR_EDITION`:
+
+* **Regulator Edition** (central banks, FIUs) adds the system heat map and supervision planning, and leaves out M2.
+* **Bank Edition** includes M2 and leaves out M4 and the system heat map.
+* `all` is the development build, with every module.
 
 ## See it
 
@@ -71,6 +75,14 @@ Two editions run from the same code: **Regulator Edition** (central banks, FIUs)
     <td><img src="docs/screenshots/contagion.png" alt="Interbank contagion network"><br><sub><b>Studio.</b> Interbank contagion: Eisenberg–Noe clearing and DebtRank distress.</sub></td>
   </tr>
   <tr>
+    <td><img src="docs/screenshots/heatmap.png" alt="System liquidity heat map"><br><sub><b>M1, Regulator Edition.</b> Intraday usage vs available liquidity for every participant and hour, with correlated stress.</sub></td>
+    <td><img src="docs/screenshots/aml-backtest.png" alt="AML triage back-test"><br><sub><b>M3.</b> Triage-quality back-test: confirmed cases worked within SLA, hit rate and breaches vs first-in-first-out.</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/schedules.png" alt="Schedules and business calendar"><br><sub><b>Schedules.</b> Recurring runs on business days, with a Gregorian/Hijri calendar and holidays.</sub></td>
+    <td><img src="docs/screenshots/assistant.png" alt="Assistant"><br><sub>The Assistant cites the run behind every number.</sub></td>
+  </tr>
+  <tr>
     <td><img src="docs/screenshots/approvals.png" alt="Approvals inbox"><br><sub><b>Approvals.</b> Maker–checker inbox; amending or rejecting requires a written justification.</sub></td>
     <td><img src="docs/screenshots/audit.png" alt="Audit trail"><br><sub><b>Audit trail.</b> Append-only, hash-chained, verifiable in one click.</sub></td>
   </tr>
@@ -85,6 +97,14 @@ docker compose up --build
 ```
 
 Open <http://localhost:8000>. Pick a persona in the sidebar: overseer, analyst, approver, validator or auditor.
+
+**With single sign-on:** `docker compose --profile sso up` adds Keycloak with the `qarar` realm (see
+[`deploy/keycloak`](deploy/keycloak)). Set `QARAR_AUTH_MODE=oidc` and the issuer variables shown in
+`docker-compose.yml`. Approvers must enrol OTP, because QARAR refuses approvals from tokens without a second
+factor.
+
+**On Kubernetes:** the Helm chart in [`deploy/helm`](deploy/helm) runs the API and a single scheduler pod, with
+non-root read-only containers and a default-deny NetworkPolicy.
 
 **For development:**
 
@@ -111,7 +131,13 @@ The UI is served at <http://localhost:5173> and proxies `/api` to the backend. I
 | --- | --- | --- |
 | `QARAR_DATABASE_URL` | `sqlite:///./var/qarar.db` | SQLAlchemy URL; use `postgresql+psycopg://…` in SIT and above |
 | `QARAR_EDITION` | `regulator` | `regulator` or `bank` |
-| `QARAR_AUTH_MODE` | `dev` | `dev` accepts `Bearer dev:<user>` tokens for the demo personas; `oidc` for Keycloak |
+| `QARAR_AUTH_MODE` | `dev` | `dev` accepts `Bearer dev:<user>` tokens for the demo personas; `oidc` accepts only IdP-issued JWTs |
+| `QARAR_OIDC_ISSUER` / `_AUDIENCE` / `_CLIENT_ID` | — / `qarar-api` / `qarar-web` | Keycloak realm, API audience and SPA client |
+| `QARAR_OIDC_JWKS_URL` / `_JWKS_FILE` | issuer certs | In-network JWKS URL, or a static JWKS file for air-gapped sites |
+| `QARAR_EDITION` | `all` | `regulator`, `bank` or `all` |
+| `QARAR_TIMEZONE` / `QARAR_WEEKEND` / `QARAR_PAYMENT_HOURS` | `Asia/Hebron` / `4,5` / `08:00-15:00` | Business calendar (weekday 0 = Monday) |
+| `QARAR_SCHEDULER` | `on` | Run schedules in this process. Exactly one replica should have it on |
+| `QARAR_SMTP_HOST` / `_PORT` / `_FROM` | *(empty)* | The client's internal mail relay; empty means notifications stay in the outbox |
 | `QARAR_SNAPSHOT_DIR` | `./var/snapshots` | Immutable input snapshots, keyed by SHA-256 |
 | `QARAR_PSEUDONYM_KEY` | dev value | HMAC key for pseudonymising customer identifiers. Keep it in Vault/HSM |
 | `QARAR_LLM_BASE_URL` | *(empty)* | Optional OpenAI-compatible endpoint of a **locally hosted** LLM (e.g. vLLM). Empty means the deterministic bilingual template engine |
@@ -152,6 +178,17 @@ curl -s -X POST localhost:8000/api/v1/runs \
                    "constraints": {"critical_priority_unrouted": 0, "allow_extra_capacity": true}},
        "mode": "interactive", "monte_carlo_paths": 10000, "seed": 20261202}'
 ```
+
+## Operations
+
+| Capability | What it does |
+| --- | --- |
+| **Schedules** (BR-RPT-04) | Daily, weekly or monthly runs at a local time. They can be limited to business days; weekly and monthly dates that fall on a holiday roll forward. Each run starts as its owner, with the owner's roles and data scope, and lands as a draft recommendation. Seeded: daily 07:00 buffer (UC-02), overnight AML queue (UC-03), weekly outage drill (UC-01), monthly supervision plan (UC-05). |
+| **Business calendar** (BR-CORE-12) | Configurable weekend and payment-system hours. Gregorian and Umm al-Qura Hijri holidays are seeded each year, and the calendar office adjusts moon-sighting dates. |
+| **Notifications** (BR-CORE-13) | Run finished, approval requested (to approvers, never the maker), decision taken, scheduled report ready, threshold breach. Shown in-app and e-mailed through the client's SMTP relay, with the decision pack attached. |
+| **Decision packs** (BR-RPT-01) | PDF, DOCX and HTML, bilingual, watermarked with the user and time. The PDF embeds the bundled Arabic font, so it renders identically on air-gapped servers. |
+| **Identity** (B7) | OIDC Authorization Code + PKCE through Keycloak. Tokens are validated against JWKS (asymmetric algorithms only). Roles and institution scope come from claims. Approvals require MFA. |
+| **Supply chain** (B9) | CI produces CycloneDX SBOMs for Python, npm and the image, runs `helm lint`, smoke-tests the image, and fails on fixable critical vulnerabilities (Trivy). |
 
 ## The mathematics
 
@@ -232,7 +269,7 @@ documents:
 
 | Principle | How QARAR enforces it |
 | --- | --- |
-| **GOV-01 Human authority** | Recommendations need a named approver. The maker cannot approve their own work, and one person signs one level. Validators cannot approve business decisions. |
+| **GOV-01 Human authority** | Recommendations need a named approver signed in with MFA. The maker cannot approve their own work, and one person signs one level. Validators cannot approve business decisions. |
 | **GOV-02 Prediction ≠ decision** | Forecast, optimization, simulation and decision code are separate packages with separate permissions. |
 | **GOV-03 Explainability** | Every number traces to a snapshot hash, model versions, solver version and seed. Each optimization reports binding constraints, duals and 10%-relaxation costs. |
 | **GOV-04 Validated models only** | A run is refused unless every model it needs has a production version. Only validators promote, and the previous version is kept for rollback. |
@@ -307,9 +344,12 @@ backend/qarar/
 ├── decisions/    maker–checker workflow
 ├── registry/     model inventory, validation and promotion
 ├── assistant/    intent graph, BM25 retrieval, verifier, sample corpus
-├── reports/      DOCX / HTML decision packs, XLSX / CSV export
+├── reports/      PDF / DOCX / HTML decision packs (bundled Arabic font), XLSX / CSV export
+├── scheduling/   recurring runs on the business calendar
+├── notify/       in-app notifications, e-mail outbox and SMTP sender
 └── audit/        hash-chained audit log
-frontend/src/     React + TypeScript + i18next + ECharts (RTL-first)
+frontend/src/     React + TypeScript + i18next + ECharts (RTL-first), OIDC PKCE login
+deploy/           Helm chart, Keycloak realm
 ```
 
 ## Testing
@@ -318,7 +358,7 @@ frontend/src/     React + TypeScript + i18next + ECharts (RTL-first)
 cd backend && pytest --cov=qarar
 ```
 
-**38 tests, 88% line coverage.** The NFR-T-15 target is ≥ 80%, and CI enforces it.
+**73 tests, 89% line coverage.** The NFR-T-15 target is ≥ 80%, and CI enforces it.
 
 | Level | What it proves |
 | --- | --- |
@@ -327,12 +367,14 @@ cd backend && pytest --cov=qarar
 | Sanity | A longer outage never reduces unrouted volume; more capacity or budget never worsens the objective; severer shocks give bigger losses; CP-SAT is deterministic |
 | Integration | UC-01 end to end through the API: idempotency, SoD violations rejected, approval, DOCX/XLSX, lineage, replay digest |
 | Governance | Validator-only promotion, ABAC scope, audit tamper detection, Assistant refusal, tool allow-list, verifier |
+| Identity | Expired, wrong-audience, wrong-issuer, unknown-key and foreign-signature tokens; HS256 algorithm-confusion forgery; MFA step-up; dev tokens refused in OIDC mode |
+| Operations | Calendar roll-forward over weekends and Hijri holidays, schedules fired as their owner, notification fan-out, SMTP delivery, PDF with embedded Arabic font, edition gating |
 
 ## Roadmap
 
 | Release | Scope |
 | --- | --- |
-| **v1.0.0** *(in development)* | Remaining items in [`docs/traceability.md`](docs/traceability.md): Keycloak OIDC + OPA, Temporal workers, Parquet snapshots on MinIO, pgvector dense retrieval + reranker, WeasyPrint PDF, scheduled reports, Helm charts, CycloneDX SBOM and cosign signing in CI |
+| **v1.0.0** *(in development)* | Remaining items in [`docs/traceability.md`](docs/traceability.md): OPA policy externalisation, Temporal workers, Parquet snapshots on MinIO, pgvector dense retrieval + reranker, database/REST connectors for ingestion, Argo CD app and offline install bundle, cosign image signing, BR-LPR-08 intraday credit, BR-SUP-06 document AI, BR-CORE-14 model SDK |
 | **v1.1** | Financial Inclusion Planner, ATM / branch cash logistics |
 | **v2.0** | Financial System Digital Twin (grown from the Studio), **SENTINEL** multi-agent early warning |
 

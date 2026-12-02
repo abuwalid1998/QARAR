@@ -47,7 +47,7 @@ flowchart TB
 | Spec ID | Service | Package | v1.0.0-dev implementation | Production target (spec) |
 | --- | --- | --- | --- | --- |
 | TS-01 | qarar-web | `frontend/` | React 18, TypeScript, i18next, ECharts, full RTL, Arabic-Indic digits | same |
-| TS-02 | qarar-gateway | `qarar/api`, `qarar/core/security.py` | FastAPI router, dev tokens, RBAC + institution ABAC | Kong/Envoy + Keycloak OIDC + OPA |
+| TS-02 | qarar-gateway | `qarar/api`, `qarar/core/security.py`, `qarar/core/oidc.py` | FastAPI router; Keycloak OIDC JWT validation (JWKS), MFA step-up; RBAC + institution ABAC; dev tokens in DEV | Kong/Envoy in front; OPA for policy |
 | TS-03 | ingest-svc | `qarar/data/ingest.py` | CSV, XLSX, JSON, ISO 20022 pacs.008/009, camt.053; HMAC-SHA-256 pseudonyms; lineage | + Dagster, Kafka micro-batches |
 | TS-04 | dq-svc | `qarar/data/quality.py` | completeness, validity, uniqueness, reconciliation, timeliness; quarantine; blocks runs | Great Expectations |
 | TS-05 | data platform | `qarar/core/db.py`, `qarar/data/snapshot.py` | SQLAlchemy (SQLite dev / PostgreSQL 16), canonical-JSON snapshots keyed by SHA-256 | + TimescaleDB, MinIO Parquet, dbt |
@@ -59,7 +59,9 @@ flowchart TB
 | TS-11 | decision-svc | `qarar/decisions/service.py` | maker–checker 1–3 levels, SoD, override justification | same |
 | TS-12 | audit-svc | `qarar/audit/service.py` | hash chain, ORM-level append-only guard, verification, anchor hash | + WORM (MinIO object lock) |
 | TS-13 | assistant-svc | `qarar/assistant/` | intent graph, BM25 RAG (AR/EN), API tools with user token, numeric verifier, optional local LLM | LangGraph + vLLM + pgvector + reranker |
-| TS-14 | report-svc | `qarar/reports/service.py` | bilingual DOCX decision pack, print-ready HTML, XLSX/CSV | + WeasyPrint PDF, schedules |
+| TS-14 | report-svc | `qarar/reports/service.py` | bilingual PDF (WeasyPrint, bundled Arabic font), DOCX and HTML decision packs; XLSX/CSV | same |
+| — | notify-svc | `qarar/notify/service.py` | in-app notifications, role fan-out, e-mail outbox + SMTP sender | same |
+| — | scheduler | `qarar/scheduling/service.py`, `qarar/core/calendar.py` | recurring runs on the business calendar (Hijri/Gregorian holidays), fired as the owner | Temporal schedules |
 
 ## Run lifecycle
 
@@ -73,6 +75,14 @@ flowchart TB
    the run, and `/reproducibility` confirms the digests match (NFR-T-10).
 5. A draft recommendation is created. Only its maker can submit it, and only approvers other than the maker
    can decide it, one level per person.
+
+## Deployment shape
+
+`deploy/helm/qarar` runs two Deployments from one image. The `api` Deployment (N replicas, `QARAR_SCHEDULER=off`)
+serves the UI and the API and executes interactive runs. The `scheduler` Deployment (exactly one pod,
+`Recreate` strategy) fires schedules and sends e-mail. Both mount the same snapshot volume. Every pod runs
+non-root with a read-only root filesystem, and a default-deny NetworkPolicy permits only DNS, PostgreSQL, the
+IdP and, when configured, SMTP and the in-cluster LLM.
 
 ## Concurrency notes
 
