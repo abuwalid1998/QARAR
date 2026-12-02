@@ -63,7 +63,7 @@ jobs:
       - run: docker build -t qarar:ci .
       - name: Smoke test the image (a real run, then a PDF pack with the bundled Arabic font)
         run: |
-          docker run -d --name q -p 8000:8000 -e QARAR_SCHEDULER=off qarar:ci
+          docker run -d --name qarar-smoke -p 8000:8000 -e QARAR_SCHEDULER=off qarar:ci
           for i in $(seq 1 60); do curl -sf localhost:8000/health && break; sleep 2; done
           curl -sf localhost:8000/api/v1/meta > /dev/null
           H="Authorization: Bearer dev:amal.analyst"
@@ -75,7 +75,7 @@ jobs:
           echo "run $RID: $S"; [ "$S" = succeeded ]
           curl -sf localhost:8000/api/v1/reports/$RID/decision-pack.pdf -H "$H" -o pack.pdf
           head -c 5 pack.pdf | grep -q "%PDF-"
-          docker logs q | tail -20
+          docker logs qarar-smoke | tail -20
       # Trivy runs from its pinned official image (no third-party action needed).
       - name: Vulnerability scan (Trivy) - fail on fixable critical findings
         run: |
