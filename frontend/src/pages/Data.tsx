@@ -69,7 +69,7 @@ export default function Data() {
                 { key: "source", label: t("data.source"), render: (r) => <>{r.source}<div className="muted small">{r.connector} · {r.filename}</div></> },
                 { key: "entity", label: t("data.entity") },
                 { key: "rows", label: t("data.rows"), num: true },
-                { key: "status", label: t("run.status"), render: (r) => <Tag status={r.status === "accepted" ? "approved" : "rejected"} /> },
+                { key: "status", label: t("run.status"), render: (r) => <Tag status={r.status} /> },
                 { key: "critical_failures", label: t("data.failures"), render: (r) => r.critical_failures.join(", ") || "—" },
               ]} />
             )}
@@ -83,7 +83,7 @@ export default function Data() {
               <DataTable rows={sel.quality.results} cols={[
                 { key: "rule", label: t("data.rule") }, { key: "kind", label: t("data.kind") }, { key: "column", label: t("data.column") },
                 { key: "critical", label: t("data.critical") },
-                { key: "passed", label: t("data.result"), render: (r) => <Tag status={r.passed ? "approved" : r.critical ? "rejected" : "pending"} /> },
+                { key: "passed", label: t("data.result"), render: (r) => <Tag status={r.passed ? "passed" : r.critical ? "failed" : "warning"} /> },
                 { key: "detail", label: t("data.detail_col") },
               ]} />
               <h3 style={{ margin: "14px 0 6px" }}>{t("data.lineage")}</h3>

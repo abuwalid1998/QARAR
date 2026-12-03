@@ -7,7 +7,7 @@
   <img alt="FastAPI" src="https://img.shields.io/badge/API-FastAPI%20%C2%B7%20OpenAPI%203.1-0F5257">
   <img alt="Solvers" src="https://img.shields.io/badge/solvers-HiGHS%20%C2%B7%20OR--Tools%20CP--SAT-D9A21B">
   <img alt="React" src="https://img.shields.io/badge/UI-React%2018%20%C2%B7%20Arabic%20%2F%20English%20RTL-0F5257?logo=react&logoColor=white">
-  <img alt="Tests" src="https://img.shields.io/badge/tests-73%20passing%20%C2%B7%2089%25%20coverage-2E7A4E">
+  <img alt="Tests" src="https://img.shields.io/badge/tests-96%20passing%20%C2%B7%2089%25%20coverage-2E7A4E">
   <img alt="Deployment" src="https://img.shields.io/badge/deploy-Helm%20%C2%B7%20on--prem%20%C2%B7%20air--gapped-15232D">
   <img alt="Identity" src="https://img.shields.io/badge/identity-OIDC%20%C2%B7%20PKCE%20%C2%B7%20MFA-15232D">
 </p>
@@ -37,7 +37,7 @@ flowchart LR
 ## Contents
 
 [What ships](#what-ships) · [See it](#see-it) · [Quick start](#quick-start) · [The flagship drill (UC-01)](#the-flagship-drill-uc-01) · [Operations](#operations) ·
-[The mathematics](#the-mathematics) · [Governance in code](#governance-in-code) · [The Assistant](#the-qarar-assistant) ·
+[The mathematics](#the-mathematics) · [Performance](#performance) · [Governance in code](#governance-in-code) · [The Assistant](#the-qarar-assistant) ·
 [API](#api) · [Architecture](#architecture) · [Testing](#testing) · [Roadmap](#roadmap)
 
 ## What ships
@@ -47,7 +47,7 @@ built-in **synthetic data generator**, so they show what the engines do. They ar
 
 | Module | Decision it optimizes | Engine | Result on synthetic data |
 | --- | --- | --- | --- |
-| **M1 Liquidity & Payment Resilience** | Intraday buffer, large-payment release schedule, rerouting when a payment provider fails, system-wide watch-list | LightGBM quantile forecast (15–60 min buckets, 1–5 business days) → Monte Carlo quantile buffer · release MILP · min-cost-flow LP with capacity duals · SimPy replay · correlated system heat map | Buffer **22% below** the rule-based level at ≤ 0.1% failure probability; peak usage **−14%** vs FIFO; **100%** of priority volume rerouted in a 48 h provider outage; heat map flags participants at risk across the system |
+| **M1 Liquidity & Payment Resilience** | Intraday buffer, large-payment release schedule, rerouting when a payment provider fails, system-wide watch-list | LightGBM quantile forecast (15–60 min buckets, 1–5 business days) → Monte Carlo quantile buffer · release MILP · min-cost-flow LP with capacity duals · SimPy replay · correlated system heat map | Buffer **22% below** the rule-based level at ≤ 0.1% failure probability; peak usage **−14%** vs FIFO; **100%** of priority volume rerouted in a 48 h provider outage; heat map flags participants at risk across the system, and an intraday-credit LP sizes central-bank credit lines and collateral for them (6 → 0 at-risk participants) |
 | **M2 Credit Portfolio Optimizer** | Which loans to fund and how much, under budget, expected loss, sector, region, single-obligor, RWA and SME limits | Logistic PD scorecard + LGD model → MILP + ε-constraint efficient frontier · Islamic profit-rate economics | **+68%** expected risk-adjusted return vs deal-by-deal funding at the same budget |
 | **M3 AML Alert Triage** | Which alerts to work today and who works them | Calibrated LightGBM + TreeSHAP → linked alerts grouped into cases over the transaction network → CP-SAT selection & assignment (skills, language, conflicts, SLA urgency) | **+120%** expected true positives vs first-in-first-out; **every** mandatory alert kept. Back-test over 8 periods: **45%** of later-confirmed suspicious alerts worked in SLA vs **21%** FIFO (OBJ-5 target: +25%) |
 | **M4 Supervisory Planning** | Which institutions to inspect, when, by which team | CAMELS + IT composite risk → CP-SAT calendar with mandatory cycles, skills and team no-overlap | **50%** of examiner days on the top-risk quartile (fixed-cycle baseline: 30%); all mandatory cycles met |
@@ -77,6 +77,10 @@ Two editions run from the same code, chosen with `QARAR_EDITION`:
   <tr>
     <td><img src="docs/screenshots/heatmap.png" alt="System liquidity heat map"><br><sub><b>M1, Regulator Edition.</b> Intraday usage vs available liquidity for every participant and hour, with correlated stress.</sub></td>
     <td><img src="docs/screenshots/aml-backtest.png" alt="AML triage back-test"><br><sub><b>M3.</b> Triage-quality back-test: confirmed cases worked within SLA, hit rate and breaches vs first-in-first-out.</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/intraday-credit.png" alt="Intraday credit and collateral"><br><sub><b>M1, Regulator Edition.</b> Intraday credit lines and collateral for participants at risk, with breach probability before and after.</sub></td>
+    <td><img src="docs/screenshots/data.png" alt="Data loads and quality"><br><sub><b>Data.</b> File, SQL and REST loads; a load failing a critical quality rule is quarantined, with field-level lineage.</sub></td>
   </tr>
   <tr>
     <td><img src="docs/screenshots/schedules.png" alt="Schedules and business calendar"><br><sub><b>Schedules.</b> Recurring runs on business days, with a Gregorian/Hijri calendar and holidays.</sub></td>
@@ -188,6 +192,9 @@ curl -s -X POST localhost:8000/api/v1/runs \
 | **Notifications** (BR-CORE-13) | Run finished, approval requested (to approvers, never the maker), decision taken, scheduled report ready, threshold breach. Shown in-app and e-mailed through the client's SMTP relay, with the decision pack attached. |
 | **Decision packs** (BR-RPT-01) | PDF, DOCX and HTML, bilingual, watermarked with the user and time. The PDF embeds the bundled Arabic font, so it renders identically on air-gapped servers. |
 | **Identity** (B7) | OIDC Authorization Code + PKCE through Keycloak. Tokens are validated against JWKS (asymmetric algorithms only). Roles and institution scope come from claims. Approvals require MFA. |
+| **Data** (BR-CORE-01..03) | Files (CSV, XLSX, JSON, ISO 20022), read-only SQL extracts and REST GET pulls feed one pipeline: pseudonymise, run data-quality rules, record lineage. A load that fails a critical rule is quarantined. SQL connections are read-only, accept a single SELECT, and take their URL from a vault-provisioned variable. REST pulls are limited to allow-listed hosts. |
+| **ModelOps** (B8) | A daily monitoring cycle checks every production model against its amber/red thresholds and alerts validators. On red, it demotes the model to its last validated version; the demoted version is suspended until re-validated. Modules always run the registry's production model, and the challenger in shadow runs. |
+| **Audit anchors** (GOV-06) | Each night the audit chain's head hash is signed and written to WORM storage: read-only files, or S3 Object Lock in COMPLIANCE mode for 10 years. Verification catches even a chain rewritten consistently after anchoring. |
 | **Supply chain** (B9) | CI produces CycloneDX SBOMs for Python, npm and the image, runs `helm lint`, smoke-tests the image, and fails on fixable critical vulnerabilities (Trivy). |
 
 ## The mathematics
@@ -261,6 +268,17 @@ $y^{\text{prev}}$ is constant.
 The Studio's interbank contagion uses the Eisenberg–Noe clearing vector
 $p^{*} = \min(\bar p,\; \Pi^{\top}p^{*} + e)$ and DebtRank. Macro shocks shift the Vasicek systematic factor.
 </details>
+
+## Performance
+
+Every module meets the spec on a 4 vCPU / 15 GB container, through the real orchestrator:
+
+* **Standard sizes:** P95 ≤ 60 s. The slowest is AML triage at 10,000 alerts and 50 analysts: 31 s, optimal within 1%.
+* **Large sizes:** ≤ 15 min. For example, 50,000 loan applications take 290 s, and 50,000 queued payments over 15-minute buckets take 179 s.
+
+The benchmark also exposed two problems, now fixed. AML case grouping could make mandatory coverage infeasible
+at scale. The 100,000-alert model ran out of memory. Details and full tables are in
+[`docs/performance.md`](docs/performance.md); run the benchmark with `python -m bench.bench_standard`.
 
 ## Governance in code
 
@@ -374,7 +392,7 @@ cd backend && pytest --cov=qarar
 
 | Release | Scope |
 | --- | --- |
-| **v1.0.0** *(in development)* | Remaining items in [`docs/traceability.md`](docs/traceability.md): OPA policy externalisation, Temporal workers, Parquet snapshots on MinIO, pgvector dense retrieval + reranker, database/REST connectors for ingestion, Argo CD app and offline install bundle, cosign image signing, BR-LPR-08 intraday credit, BR-SUP-06 document AI, BR-CORE-14 model SDK |
+| **v1.0.0** *(in development)* | Remaining items in [`docs/traceability.md`](docs/traceability.md): OPA policy externalisation, Temporal workers, Parquet snapshots on MinIO, pgvector dense retrieval + reranker, Argo CD app and offline install bundle, cosign image signing, BR-SUP-06 document AI, BR-CORE-14 model SDK |
 | **v1.1** | Financial Inclusion Planner, ATM / branch cash logistics |
 | **v2.0** | Financial System Digital Twin (grown from the Studio), **SENTINEL** multi-agent early warning |
 
@@ -382,6 +400,7 @@ cd backend && pytest --cov=qarar
 
 * [`docs/architecture.md`](docs/architecture.md): service map, run lifecycle, concurrency notes
 * [`docs/traceability.md`](docs/traceability.md): every BR-/NFR- requirement with its implementation status
+* [`docs/performance.md`](docs/performance.md): benchmark results at the specification's standard and large problem sizes
 
 ---
 

@@ -134,7 +134,7 @@ export function ModuleCharts({ run }: { run: RunResults }) {
               <h2>{L(lang, "Collateral pledged", "الضمانات المرهونة")}</h2>
               <Chart option={{
                 tooltip: { trigger: "item" },
-                series: [{ type: "pie", radius: ["45%", "70%"], label: { formatter: "{b}\n{d}%" },
+                series: [{ type: "pie", radius: ["45%", "70%"], top: 40, label: { show: false },
                   data: classes.filter((k) => r.collateral_by_class[k] > 0).map((k) => ({ name: CL[k]?.[lang] ?? k, value: r.collateral_by_class[k] })) }],
               }} />
             </div>

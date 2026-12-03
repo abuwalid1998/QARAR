@@ -48,7 +48,7 @@ flowchart TB
 | --- | --- | --- | --- | --- |
 | TS-01 | qarar-web | `frontend/` | React 18, TypeScript, i18next, ECharts, full RTL, Arabic-Indic digits | same |
 | TS-02 | qarar-gateway | `qarar/api`, `qarar/core/security.py`, `qarar/core/oidc.py` | FastAPI router; Keycloak OIDC JWT validation (JWKS), MFA step-up; RBAC + institution ABAC; dev tokens in DEV | Kong/Envoy in front; OPA for policy |
-| TS-03 | ingest-svc | `qarar/data/ingest.py` | CSV, XLSX, JSON, ISO 20022 pacs.008/009, camt.053; HMAC-SHA-256 pseudonyms; lineage | + Dagster, Kafka micro-batches |
+| TS-03 | ingest-svc | `qarar/data/ingest.py`, `qarar/data/connectors.py` | CSV, XLSX, JSON, ISO 20022 pacs.008/009, camt.053; read-only SQL extracts and REST pulls; HMAC-SHA-256 pseudonyms; lineage | + Dagster, Kafka micro-batches |
 | TS-04 | dq-svc | `qarar/data/quality.py` | completeness, validity, uniqueness, reconciliation, timeliness; quarantine; blocks runs | Great Expectations |
 | TS-05 | data platform | `qarar/core/db.py`, `qarar/data/snapshot.py` | SQLAlchemy (SQLite dev / PostgreSQL 16), canonical-JSON snapshots keyed by SHA-256 | + TimescaleDB, MinIO Parquet, dbt |
 | TS-06 | forecast-svc | `qarar/forecast/` | M1 LightGBM quantile + seasonal-naive challenger; M2 logistic PD + LGD; M3 LightGBM + isotonic + TreeSHAP; M4 CAMELS+IT score | + MLflow tracking |
@@ -57,11 +57,12 @@ flowchart TB
 | TS-09 | scenario-svc | `qarar/scenarios/` | typed shock library (JSON Schema), versions, governed library | same |
 | TS-10 | run-orchestrator | `qarar/runs/service.py` | bounded thread pool, staged runs, SSE progress, replay | Temporal workflows |
 | TS-11 | decision-svc | `qarar/decisions/service.py` | maker–checker 1–3 levels, SoD, override justification | same |
-| TS-12 | audit-svc | `qarar/audit/service.py` | hash chain, ORM-level append-only guard, verification, anchor hash | + WORM (MinIO object lock) |
+| TS-12 | audit-svc | `qarar/audit/service.py`, `qarar/audit/anchors.py` | hash chain, ORM-level append-only guard, verification; signed daily anchors on WORM storage (read-only files or S3 Object Lock) | same |
 | TS-13 | assistant-svc | `qarar/assistant/` | intent graph, BM25 RAG (AR/EN), API tools with user token, numeric verifier, optional local LLM | LangGraph + vLLM + pgvector + reranker |
 | TS-14 | report-svc | `qarar/reports/service.py` | bilingual PDF (WeasyPrint, bundled Arabic font), DOCX and HTML decision packs; XLSX/CSV | same |
 | — | notify-svc | `qarar/notify/service.py` | in-app notifications, role fan-out, e-mail outbox + SMTP sender | same |
-| — | scheduler | `qarar/scheduling/service.py`, `qarar/core/calendar.py` | recurring runs on the business calendar (Hijri/Gregorian holidays), fired as the owner | Temporal schedules |
+| — | scheduler | `qarar/scheduling/service.py`, `qarar/core/calendar.py` | recurring runs on the business calendar (Hijri/Gregorian holidays), fired as the owner; daily system jobs (model monitoring 06:15, audit anchor 23:55) | Temporal schedules |
+| — | model-registry | `qarar/registry/` | inventory, validation, promotion; monitoring cycle with alerts and auto-demotion; resolves the implementation each run must use | + MLflow tracking |
 
 ## Run lifecycle
 

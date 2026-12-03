@@ -68,7 +68,7 @@ FORM_SPECS: dict[str, list[dict]] = {
     ],
     "M1.intraday_credit": [
         F("n_participants", "Participants", "المشاركون", 25, "parameters", min=2, max=100, step=1),
-        F("quantile", "Need quantile (%)", "شريحة الحاجة (%)", 99, "parameters", min=50, max=99.9, step=0.1),
+        F("quantile", "Need quantile (%)", "شريحة الحاجة (%)", 99.5, "parameters", min=50, max=99.9, step=0.1),
         F("alpha", "Max acceptable breach probability", "أقصى احتمال تجاوز مقبول", 0.01, min=0.0001, max=0.2, step=0.001),
         F("system_cap", "System intraday credit cap (USD m)", "سقف الائتمان خلال اليوم للنظام (مليون دولار)", 60.0, min=0),
         F("participant_cap_multiple", "Per-participant cap (x own liquidity)", "سقف المشارك (× سيولته)", 1.0, min=0, max=5, step=0.1),

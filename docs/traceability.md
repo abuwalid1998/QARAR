@@ -7,7 +7,7 @@ simplification, **Planned** = not yet started. Must (M) requirements come first 
 
 | ID | P | Status | Where | Notes |
 | --- | --- | --- | --- | --- |
-| BR-CORE-01 | M | Partial | `data/ingest.py`, `POST /datasets/{source}/loads` | Files (CSV, XLSX, JSON, ISO 20022). DB connectors and REST pulls are planned. |
+| BR-CORE-01 | M | Done | `data/ingest.py`, `data/connectors.py`, Data page | Files (CSV, XLSX, JSON, ISO 20022); read-only SQL extracts (single SELECT, read-only connection, vault-provisioned URL); REST GET pulls with a host allow-list. |
 | BR-CORE-02 | M | Partial | `data/ingest.py` | Field-level lineage stored per load. Full canonical schema mapping is planned. |
 | BR-CORE-03 | M | Done | `data/quality.py`, `runs/service.py` | Critical failures quarantine loads and block runs. |
 | BR-CORE-04 | M | Done | `POST /problems`, `/runs`, `/runs/{id}/replay` | Problems are persisted, snapshot hashed, re-runnable. |
@@ -45,7 +45,7 @@ simplification, **Planned** = not yet started. Must (M) requirements come first 
 | BR-LPR-05 | M | Done | Unroutable volume + minimum extra capacity LP. |
 | BR-LPR-06 | S | Done | BCBS 248 indicators from the same forecast. |
 | BR-LPR-07 | S | Done | `M1.system_heatmap`: usage quantile vs available liquidity per participant and hour, correlated paths (Regulator Edition). |
-| BR-LPR-08 | C | Planned | Central-bank intraday credit recommendation. |
+| BR-LPR-08 | C | Done | `M1.intraday_credit`: LP over credit lines and collateral (haircuts, holdings, per-participant and system caps, pool concentration), with breach probability before and after. |
 | BR-CPO-01 | M | Done | PD, LGD, EAD with reason codes (EN/AR). |
 | BR-CPO-02/03 | M | Done | B3.2 MILP: budget, EL, sector, region, obligor (with existing exposure), RWA. |
 | BR-CPO-04 | M | Done | Murabaha / Ijara profit-rate, Musharaka = venture return × PSR. |
@@ -81,7 +81,10 @@ simplification, **Planned** = not yet started. Must (M) requirements come first 
 | BR-RPT-04 | Done | Daily/weekly/monthly schedules on business days; decision packs e-mailed to recipients. |
 | BR-RPT-05 | Partial | The read-only REST API is usable by BI tools. |
 | GOV-01…06 | Done | Approver gate, separate services, explainability, validated-models-only, local inference, hash-chained audit. |
-| NFR-T-10 | Done | Replay digest test. |
+| NFR-T-01 / 02 | Done | All modules within 60 s at standard size and 15 min at large size; see [performance.md](performance.md). |
+| NFR-T-10 | Done | Replay digest test; deterministic CP-SAT. |
+| B8 ModelOps | Done | Daily monitoring with stored history, validator alerts, auto-demotion to the last validated version; modules run the registry's production model. |
+| GOV-06 anchors | Done | Signed daily head-hash anchors on WORM storage (read-only files or S3 Object Lock); verification detects consistent chain rewrites. |
 | NFR-T-11 | Done | `/audit/lineage/{rec}` in one call. |
 | NFR-T-15 | Done | 89% line coverage (73 tests); golden-solution tests per formulation. |
 | Editions (§4) | Done | `QARAR_EDITION`: regulator (no M2), bank (no M4, no system heat map), all (development). |

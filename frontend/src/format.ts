@@ -72,7 +72,9 @@ export const STATUS_LABEL: Record<string, { en: string; ar: string }> = {
   succeeded: { en: "Succeeded", ar: "نجح" }, failed: { en: "Failed", ar: "فشل" }, infeasible: { en: "Infeasible", ar: "غير ممكن" },
   running: { en: "Running", ar: "قيد التشغيل" }, queued: { en: "Queued", ar: "في الانتظار" }, blocked: { en: "Blocked", ar: "موقوف" },
   production: { en: "Production", ar: "إنتاج" }, validated: { en: "Validated", ar: "معتمد" }, submitted: { en: "Submitted", ar: "مقدم" },
-  development: { en: "Development", ar: "تطوير" }, suspended: { en: "Suspended", ar: "موقوف مؤقتًا" }, retired: { en: "Retired", ar: "متقاعد" },
+  development: { en: "Development", ar: "تطوير" }, suspended: { en: "Suspended", ar: "موقوف مؤقتًا" },
+  accepted: { en: "Accepted", ar: "مقبول" }, quarantined: { en: "Quarantined", ar: "معزول" }, passed: { en: "Passed", ar: "ناجح" },
+  warning: { en: "Warning", ar: "تحذير" }, retired: { en: "Retired", ar: "متقاعد" },
   green: { en: "Within limits", ar: "ضمن الحدود" }, amber: { en: "Watch", ar: "مراقبة" }, red: { en: "Breach", ar: "تجاوز" },
 };
 

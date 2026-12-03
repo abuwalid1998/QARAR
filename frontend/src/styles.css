@@ -161,10 +161,10 @@ tbody tr.clickable { cursor: pointer; }
 tbody tr.clickable:hover { background: var(--teal-wash); }
 
 .tag { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 0.8rem; background: var(--line-2); color: var(--ink-2); white-space: nowrap; }
-.tag.approved, .tag.succeeded, .tag.production, .tag.green, .tag.confirmed { background: var(--sound-wash); color: var(--sound); }
-.tag.pending, .tag.amber, .tag.submitted, .tag.running, .tag.queued { background: var(--seal-wash); color: #8a6408; }
+.tag.approved, .tag.succeeded, .tag.production, .tag.green, .tag.confirmed, .tag.accepted, .tag.passed { background: var(--sound-wash); color: var(--sound); }
+.tag.pending, .tag.amber, .tag.submitted, .tag.running, .tag.queued, .tag.warning, .tag.suspended { background: var(--seal-wash); color: #8a6408; }
 :root[data-theme="dark"] .tag.pending, :root[data-theme="dark"] .tag.amber { color: var(--seal); }
-.tag.rejected, .tag.failed, .tag.red, .tag.infeasible, .tag.blocked { background: var(--risk-wash); color: var(--risk); }
+.tag.rejected, .tag.failed, .tag.red, .tag.infeasible, .tag.blocked, .tag.quarantined { background: var(--risk-wash); color: var(--risk); }
 .tag.amended, .tag.validated { background: var(--teal-wash); color: var(--teal); }
 
 .notice { border-radius: var(--radius-s); padding: 10px 12px; font-size: 0.9rem; }

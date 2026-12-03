@@ -99,3 +99,13 @@ def test_triage_quality_backtest_beats_fifo_and_keeps_mandatory():
     assert s["optimizer"]["mandatory_coverage"] == 1.0
     assert s["optimizer"]["confirmed_coverage"] >= s["fifo"]["confirmed_coverage"]
     assert 0 <= s["optimizer"]["hit_rate"] <= 1 and s["optimizer"]["confirmed"] > 0
+
+
+def test_solver_policy_deadline_caps_remaining_time():
+    import time as _t
+    from qarar.optimize.common import SolverPolicy
+    p = SolverPolicy.for_mode("batch", 900, start=_t.perf_counter() - 880)  # 880 s already spent
+    assert 9.0 <= p.remaining() <= 10.0  # 900 - 10 reserve - 880 = 10 s left
+    assert SolverPolicy.for_mode("interactive").remaining() == 60.0  # no deadline -> plain time limit
+    late = SolverPolicy.for_mode("interactive", 60, start=_t.perf_counter() - 600)
+    assert late.remaining() == 5.0  # never below the floor

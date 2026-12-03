@@ -92,7 +92,7 @@ def plan(insts: pd.DataFrame, teams: pd.DataFrame, *, discount: float = 0.04, mu
     const = sum(mu for b in previous) if previous else 0.0  # constant part of |y - y_prev|
     model.maximize(sum(obj))
     solver = cp_model.CpSolver()
-    solver.parameters.max_time_in_seconds = policy.time_limit_s
+    solver.parameters.max_time_in_seconds = policy.remaining()
     solver.parameters.relative_gap_limit = policy.mip_gap
     solver.parameters.num_workers = 4
     solver.parameters.interleave_search = True  # deterministic multi-worker search (NFR-T-10)

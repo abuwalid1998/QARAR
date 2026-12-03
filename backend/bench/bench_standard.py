@@ -44,7 +44,7 @@ STANDARD = [
 LARGE = [
     ("M1.schedule", "50,000 queued payments, 96 x 15-min buckets", {"n_payments": 50000, "bucket_minutes": 15, "intraday_credit": 60}, None),
     ("M2.allocation", "50,000 applications", {"n_applications": 50000, "budget": 9000, "el_max": 100, "rwa_max": 8000}, None),
-    ("M3.triage", "100,000 alerts, 300 analysts", {"n_alerts": 100000, "n_analysts": 300, "capacity_multiplier": 3}, None),
+    ("M3.triage", "100,000 alerts, 300 analysts", {"n_alerts": 100000, "n_analysts": 300, "capacity_multiplier": 5}, None),
     ("M4.schedule", "300 institutions, 12 months, 60 teams", {"n_institutions": 300, "n_teams": 60}, None),
     ("STUDIO.credit_stress", "100,000 paths, 25 banks", {"n_banks": 25}, "paths:100000"),
 ]

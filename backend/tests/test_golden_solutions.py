@@ -238,3 +238,10 @@ def test_intraday_credit_system_cap_binds_with_positive_dual():
     r = m1_credit.optimize(part, hold, m1_credit.CreditPolicy(system_cap=1.5))
     assert r["participants"][0]["credit_line"] == pytest.approx(1.5) and r["uncovered"] == pytest.approx(0.5)
     assert r["system_cap_binding"] and r["system_cap_dual"] == pytest.approx(1.0, rel=0.01)  # one more unit covers one unit of need
+
+
+def test_capacity_precheck_escalates_without_solving():
+    an = pd.DataFrame({"analyst_id": ["K1"], "skills": [["sanctions", "wire"]], "languages": [["ar"]],
+                       "capacity_hours": [2.0], "conflicts": [[]]})
+    r = m3.triage(_alerts(mandatory=(True, True, True)), an)  # 6 h of mandatory work, 2 h of capacity
+    assert r["solve"]["solver"] == "capacity pre-check" and r["escalation"]["shortfall_hours"] == pytest.approx(4.0)

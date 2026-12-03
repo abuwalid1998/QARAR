@@ -36,12 +36,22 @@ class SolverPolicy:
     time_limit_s: float = 60.0
     mip_gap: float = 0.01
     solver: str = "highs"
+    deadline: float | None = None  # time.perf_counter() by which the whole run must finish (set by the orchestrator)
 
     @classmethod
-    def for_mode(cls, mode: str, time_limit_s: float | None = None) -> SolverPolicy:
-        if mode == "batch":
-            return cls(time_limit_s or 900.0, 0.001)
-        return cls(time_limit_s or 60.0, 0.01)
+    def for_mode(cls, mode: str, time_limit_s: float | None = None, *, start: float | None = None,
+                 reserve_s: float = 10.0) -> SolverPolicy:
+        """The run's time limit is a budget for the whole run (NFR-T-01/02): model building, solving and reporting.
+        ``start`` anchors the deadline; ``reserve_s`` is kept back for post-processing."""
+        tl = time_limit_s or (900.0 if mode == "batch" else 60.0)
+        gap = 0.001 if mode == "batch" else 0.01
+        return cls(tl, gap, deadline=(start + tl - reserve_s) if start is not None else None)
+
+    def remaining(self, floor: float = 5.0) -> float:
+        """Seconds a solver may use now: the time limit, capped by what is left before the run's deadline."""
+        if self.deadline is None:
+            return self.time_limit_s
+        return max(floor, min(self.time_limit_s, self.deadline - time.perf_counter()))
 
 
 @dataclass
@@ -74,9 +84,10 @@ def solve_pyomo(model: pyo.ConcreteModel, policy: SolverPolicy, *, duals: bool =
     if duals and not hasattr(model, "dual"):
         model.dual = pyo.Suffix(direction=pyo.Suffix.IMPORT)
     opt = pyo.SolverFactory(policy.solver)
-    opts = {"time_limit": policy.time_limit_s, "mip_rel_gap": policy.mip_gap, "random_seed": 1, "threads": 1}
+    limit = policy.remaining()
+    opts = {"time_limit": limit, "mip_rel_gap": policy.mip_gap, "random_seed": 1, "threads": 1}
     if policy.solver != "highs":
-        opts = {"TimeLimit": policy.time_limit_s, "MIPGap": policy.mip_gap}
+        opts = {"TimeLimit": limit, "MIPGap": policy.mip_gap}
     with _HIGHS_LOCK if policy.solver == "highs" else _NullLock():
         t0 = time.perf_counter()
         res = opt.solve(model, options=opts, load_solutions=False)

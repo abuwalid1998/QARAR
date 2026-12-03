@@ -19,6 +19,7 @@ The formulation above then applies with j ranging over cases.
 from __future__ import annotations
 
 import math
+import zlib
 import time
 from typing import Any
 
@@ -101,12 +102,23 @@ def mandatory_shortfall(alerts: pd.DataFrame, analysts: pd.DataFrame, elig: dict
 
 def triage(alerts: pd.DataFrame, analysts: pd.DataFrame, *, horizon_h: float = 24.0, links: pd.DataFrame | None = None,
            case_efficiency: float = 0.85, policy: SolverPolicy | None = None, seed: int = 0,
-           split_mandatory_cases: bool = False, candidate_factor: float = 3.0) -> dict[str, Any]:
+           split_mandatory_cases: bool = False, candidate_factor: float = 3.0,
+           max_analysts_per_case: int = 24) -> dict[str, Any]:
     """Select and assign alerts (as linked cases). Mandatory coverage is a hard rule and grouping a convenience:
     if grouping makes the plan infeasible, cases holding a mandatory alert are split and the model is re-solved."""
     policy = policy or SolverPolicy()
     al = alerts.set_index("alert_id")
     cap = dict(zip(analysts.analyst_id, analysts.capacity_hours))
+    # Fast escalation: if mandatory work exceeds every analyst-hour even at the best case-grouping efficiency, no
+    # assignment can exist, so report the shortfall without spending solver time on proving it.
+    mand_hours = float(alerts.loc[alerts.mandatory_flag.astype(bool), "effort_hours"].sum())
+    if mand_hours * min(1.0, case_efficiency) > float(sum(cap.values())) + 1e-9:
+        elig0 = eligibility(alerts[alerts.mandatory_flag.astype(bool)], analysts)
+        shortfall = mandatory_shortfall(alerts, analysts, elig0)
+        return {"solve": {"status": "infeasible", "solver": "capacity pre-check", "solve_time_s": 0.0},
+                "capacity": shortfall, "escalation": {
+                    "reason": "Mandatory-review alerts exceed analyst capacity. No mandatory alert has been dropped; add capacity.",
+                    **shortfall}}
     cases = build_cases(alerts, links, max_case_hours=max(cap.values()), efficiency=case_efficiency)
     mand_ids = set(alerts.loc[alerts.mandatory_flag.astype(bool), "alert_id"])
     relaxed: list[str] = []
@@ -144,6 +156,13 @@ def triage(alerts: pd.DataFrame, analysts: pd.DataFrame, *, horizon_h: float = 2
         keep.add(c)
         acc += c_effort[c]
     pruned = len(cases) - len(keep)
+    # Large teams: analysts with the same skills are interchangeable, so each case keeps a deterministic, evenly spread
+    # subset of its eligible analysts. This bounds the model at cases x max_analysts_per_case variables.
+    trimmed = 0
+    for c in keep:
+        if len(elig[c]) > max_analysts_per_case:
+            elig[c] = sorted(elig[c], key=lambda k, c=c: zlib.crc32(f"{c}|{k}".encode()))[:max_analysts_per_case]
+            trimmed += 1
     model = cp_model.CpModel()
     x = {(c, k): model.new_bool_var(f"x_{c}_{k}") for c in cases if c in keep for k in elig[c]}
     for c in (c for c in cases if c in keep):
@@ -158,9 +177,9 @@ def triage(alerts: pd.DataFrame, analysts: pd.DataFrame, *, horizon_h: float = 2
             model.add(sum(terms) <= int(round(H * 10)))
     model.maximize(sum(int(round(c_value[c] * SCALE)) * v for (c, _), v in x.items()))
     solver = cp_model.CpSolver()
-    solver.parameters.max_time_in_seconds = policy.time_limit_s
+    solver.parameters.max_time_in_seconds = policy.remaining()
     solver.parameters.relative_gap_limit = policy.mip_gap
-    solver.parameters.num_workers = 4
+    solver.parameters.num_workers = 4 if len(x) <= 300_000 else 2  # each worker holds a model copy
     solver.parameters.interleave_search = True  # deterministic multi-worker search (NFR-T-10)
     solver.parameters.random_seed = seed
     t0 = time.perf_counter()
@@ -173,9 +192,9 @@ def triage(alerts: pd.DataFrame, analysts: pd.DataFrame, *, horizon_h: float = 2
         obj, bound = solver.objective_value / SCALE, solver.best_objective_bound / SCALE
         solve |= {"objective": round(obj, 4), "mip_gap": round(abs(bound - obj) / max(1e-9, abs(obj)), 6)}
     res: dict[str, Any] = {"solve": solve, "capacity": mandatory_shortfall(alerts, analysts, elig, cases)}
-    solve["candidates"], solve["pruned_cases"] = len(keep), pruned
+    solve["candidates"], solve["pruned_cases"], solve["variables"], solve["analyst_sets_trimmed"] = len(keep), pruned, len(x), trimmed
     if status == "infeasible" and not split_mandatory_cases and any(len(m) > 1 and mand_ids & set(m) for m in cases.values()):
-        remaining = SolverPolicy(max(5.0, policy.time_limit_s - dt), policy.mip_gap, policy.solver)
+        remaining = SolverPolicy(max(5.0, policy.time_limit_s - dt), policy.mip_gap, policy.solver, deadline=policy.deadline)
         retry = triage(alerts, analysts, horizon_h=horizon_h, links=links, case_efficiency=case_efficiency, policy=remaining,
                        seed=seed, split_mandatory_cases=True, candidate_factor=candidate_factor)
         retry["solve"]["first_attempt"] = solve

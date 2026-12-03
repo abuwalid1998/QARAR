@@ -147,9 +147,9 @@ def execute(run_id: str) -> None:
     timings: dict[str, float] = {}
     try:
         h = modules.HANDLERS[module]
-        ctx = modules.Ctx(params=params, shocks=shocks, seed=seed, paths=paths,
-                          policy=SolverPolicy.for_mode(mode, tl), shadow=shadow, impls=impls)
         t0 = time.perf_counter()
+        ctx = modules.Ctx(params=params, shocks=shocks, seed=seed, paths=paths,
+                          policy=SolverPolicy.for_mode(mode, tl, start=t0), shadow=shadow, impls=impls)
         inputs = h.inputs(ctx)
         dq = modules.data_quality(module, inputs)
         if dq is not None and not dq["passed"]:  # BR-CORE-03: block the run on critical DQ failures
