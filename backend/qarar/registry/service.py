@@ -24,6 +24,7 @@ MODULE_MODELS: dict[str, list[str]] = {
     "M1.schedule": ["m1.flow_forecast", "m1.release_milp"],
     "M1.outage_reroute": ["m1.reroute_lp", "studio.payment_des"],
     "M1.system_heatmap": ["m1.flow_forecast", "m1.buffer_mc"],
+    "M1.intraday_credit": ["m1.flow_forecast", "m1.buffer_mc", "m1.credit_lp"],
     "M2.allocation": ["m2.pd_scorecard", "m2.lgd_model", "m2.allocation_milp"],
     "M3.triage": ["m3.aml_classifier", "m3.triage_cpsat"],
     "M3.quality_backtest": ["m3.aml_classifier", "m3.triage_cpsat"],
@@ -38,17 +39,20 @@ SEED: list[dict[str, Any]] = [
     # model_id, version, module, kind, name, status, role, card
     dict(model_id="m1.flow_forecast", version="1.0.0", module="M1", kind="forecast", status="production",
          name="Intraday flow forecaster - LightGBM quantile (P10/P50/P90)",
-         card={"method": "LightGBM quantile regression", "features": ["bucket", "dow", "salary_day", "lag_day", "lag_week"],
+         card={"impl": "lgbm_quantile", "method": "LightGBM quantile regression",
+               "features": ["bucket", "dow", "salary_day", "lag_day", "lag_week"],
                "limitations": "Trained on synthetic history until pilot data is approved."}),
     dict(model_id="m1.flow_forecast", version="0.9.0", module="M1", kind="forecast", status="validated",
          role="challenger", name="Intraday flow forecaster - seasonal naive (challenger)",
-         card={"method": "Seasonal naive quantiles over the last 10 days"}),
+         card={"impl": "seasonal_naive", "method": "Seasonal naive quantiles over the same weekday"}),
     dict(model_id="m1.buffer_mc", version="1.0.0", module="M1", kind="simulator", status="production",
          name="Minimum intraday buffer (Monte Carlo quantile)", card={"spec": "B3.1(a)"}),
     dict(model_id="m1.release_milp", version="1.0.0", module="M1", kind="optimizer", status="production",
          name="Payment release scheduling MILP", card={"spec": "B3.1(b)", "solver": "HiGHS"}),
     dict(model_id="m1.reroute_lp", version="1.0.0", module="M1", kind="optimizer", status="production",
          name="Provider-outage rerouting LP (min-cost flow)", card={"spec": "B3.1(c)", "solver": "HiGHS"}),
+    dict(model_id="m1.credit_lp", version="1.0.0", module="M1", kind="optimizer", status="production",
+         name="Intraday credit and collateral LP", card={"spec": "BR-LPR-08", "solver": "HiGHS"}),
     dict(model_id="m2.pd_scorecard", version="1.0.0", module="M2", kind="scoring", status="production",
          name="PD logistic scorecard", card={"method": "Logistic regression, standardised features, reason codes"}),
     dict(model_id="m2.lgd_model", version="1.0.0", module="M2", kind="scoring", status="production",
@@ -103,6 +107,21 @@ def production_versions(s: Session, module: str) -> dict[str, str]:
     return out
 
 
+def implementations(s: Session, module: str, *, shadow: bool = False) -> dict[str, str]:
+    """model_id -> implementation key that must run: the production version's, or in shadow mode the validated
+    challenger's when one exists (B8 champion-challenger). Modules never choose a model themselves (GOV-04)."""
+    out = {}
+    for mid in MODULE_MODELS.get(module, []):
+        rows = list(s.execute(select(ModelVersion).where(ModelVersion.model_id == mid)).scalars())
+        prod = next((r for r in rows if r.status == "production"), None)
+        pick = prod
+        if shadow:
+            pick = next((r for r in rows if r.status == "validated" and r.role == "challenger"), prod)
+        if pick is not None and (pick.card or {}).get("impl"):
+            out[mid] = pick.card["impl"]
+    return out
+
+
 def _get(s: Session, model_id: str, version: str) -> ModelVersion:
     mv = s.get(ModelVersion, (model_id, version))
     if mv is None:
@@ -123,8 +142,8 @@ def validate(s: Session, p: Principal, model_id: str, version: str, outcome: str
     if not p.has(Role.VALIDATOR):
         raise forbidden("Only the model validator can validate models")
     mv = _get(s, model_id, version)
-    if mv.status != "submitted":
-        raise conflict(f"Only submitted versions can be validated (current: {mv.status})")
+    if mv.status not in ("submitted", "suspended"):
+        raise conflict(f"Only submitted or suspended versions can be validated (current: {mv.status})")
     if outcome not in ("approve", "approve_with_conditions", "reject"):
         raise conflict("outcome must be approve | approve_with_conditions | reject")
     mv.status = "rejected" if outcome == "reject" else "validated"

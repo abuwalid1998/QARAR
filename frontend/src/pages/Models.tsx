@@ -37,13 +37,19 @@ export default function Models() {
           { key: "version", label: "v" }, { key: "name", label: lang === "ar" ? "الاسم" : "Name" },
           { key: "kind", label: lang === "ar" ? "النوع" : "Kind" }, { key: "role", label: lang === "ar" ? "الدور" : "Role" },
           { key: "status", label: t("run.status"), render: (m) => <Tag status={m.status} /> },
-          { key: "act", label: "", render: (m) => m.status === "submitted"
+          { key: "act", label: "", render: (m) => ["submitted", "suspended"].includes(m.status)
             ? <button className="btn quiet small" onClick={() => act(m, "validate")}>{t("models.validate")}</button>
             : m.status === "validated" ? <button className="btn quiet small" onClick={() => act(m, "promote")}>{t("models.promote")}</button> : null },
         ]} />
       </div>
       <div className="sheet">
-        <h2>{t("models.monitoring")}</h2>
+        <div className="row" style={{ marginBottom: 10 }}>
+          <h2 style={{ margin: 0 }}>{t("models.monitoring")}</h2>
+          <span className="spacer" />
+          <button className="btn quiet small" onClick={() => api("/models/monitoring/run", { method: "POST", json: {} }).then(load).catch(setErr)}>
+            {t("models.run_cycle")}</button>
+        </div>
+        <p className="muted small" style={{ marginBottom: 10 }}>{t("models.cycle_hint")}</p>
         <DataTable rows={mon} cols={[
           { key: "model", label: "ID", render: (m) => <span className="mono">{m.model}</span> },
           { key: "metric", label: lang === "ar" ? "المقياس" : "Metric" },

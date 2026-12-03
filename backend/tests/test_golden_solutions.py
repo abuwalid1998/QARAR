@@ -197,3 +197,44 @@ def test_mandatory_alert_in_unstaffable_case_is_still_worked():
     assert r["solve"]["status"] == "optimal"
     assert next(a for a in r["assignments"] if a["alert_id"] == "J1")["analyst_id"] == "K1"
     assert m3.check_invariants(r, al, an) == []
+
+
+def test_grouping_relaxed_when_it_would_block_mandatory_coverage():
+    """J1 (mandatory, sanctions) and J2 (wire) share customer C1, so they form one 3.4 h case only K1 can take.
+    J3 (mandatory, wire) also needs K1. Grouped, K1 would need 5.4 h > 3.5 h: infeasible. QARAR must split the
+    mandatory case and still cover J1 and J3."""
+    al = _alerts(mandatory=(True, False, True), effort=(2.0, 2.0, 2.0))
+    al["customer_id"] = ["C1", "C1", "C3"]
+    al["skill"] = ["sanctions", "wire", "wire"]
+    an = pd.DataFrame({"analyst_id": ["K1", "K2"], "skills": [["sanctions", "wire"], ["sanctions"]], "languages": [["ar"]] * 2,
+                       "capacity_hours": [3.5, 3.0], "conflicts": [[], []]})
+    r = m3.triage(al, an, case_efficiency=0.85)
+    assert r["solve"]["status"] == "optimal" and r["solve"]["first_attempt"]["status"] == "infeasible"
+    assert r["grouping_relaxed_for_mandatory"] == ["CASE-J1"]
+    who = {a["alert_id"]: a["analyst_id"] for a in r["assignments"]}
+    assert who["J1"] == "K2" and who["J3"] == "K1"
+    assert m3.check_invariants(r, al, an) == []
+
+
+def test_intraday_credit_lp_hand_solved():
+    from qarar.optimize import m1_credit
+    part = pd.DataFrame({"institution_id": ["A", "B"], "need": [12.0, 9.0], "available": [10.0, 10.0], "weight": [1.0, 1.0]})
+    hold = pd.DataFrame({"institution_id": ["A", "A"], "collateral": ["govt_bonds", "corporate_bonds"], "amount": [1.0, 10.0]})
+    r = m1_credit.optimize(part, hold, m1_credit.CreditPolicy(system_cap=1.5))
+    a = next(x for x in r["participants"] if x["institution_id"] == "A")
+    # A needs 2.0 above its own liquidity. Collateral limits it: 1.0 govt bonds (0.97 after a 3% haircut) and
+    # corporate bonds capped at 25% of the pledged pool, i.e. 1/3 of the govt bonds (0.85/3 after a 15% haircut).
+    assert a["credit_line"] == pytest.approx(0.97 + 0.85 / 3, abs=1e-3)  # reported to 0.001
+    assert a["uncovered"] == pytest.approx(2.0 - 0.97 - 0.85 / 3, abs=1e-3)
+    assert a["collateral"]["corporate_bonds"] == pytest.approx(1 / 3, abs=1e-3)
+    assert next(x for x in r["participants"] if x["institution_id"] == "B")["credit_line"] == 0  # no gap
+    assert not r["system_cap_binding"]
+
+
+def test_intraday_credit_system_cap_binds_with_positive_dual():
+    from qarar.optimize import m1_credit
+    part = pd.DataFrame({"institution_id": ["A"], "need": [12.0], "available": [10.0], "weight": [1.0]})
+    hold = pd.DataFrame({"institution_id": ["A"], "collateral": ["cb_bills"], "amount": [5.0]})
+    r = m1_credit.optimize(part, hold, m1_credit.CreditPolicy(system_cap=1.5))
+    assert r["participants"][0]["credit_line"] == pytest.approx(1.5) and r["uncovered"] == pytest.approx(0.5)
+    assert r["system_cap_binding"] and r["system_cap_dual"] == pytest.approx(1.0, rel=0.01)  # one more unit covers one unit of need

@@ -49,6 +49,12 @@ class Settings:
     smtp_from: str = field(default_factory=lambda: _env("SMTP_FROM", "qarar@localhost"))
     smtp_starttls: bool = field(default_factory=lambda: _env("SMTP_STARTTLS", "on") == "on")
     public_url: str = field(default_factory=lambda: _env("PUBLIC_URL", "http://localhost:8000"))
+    # ModelOps and audit (B8, GOV-06)
+    auto_demote: bool = field(default_factory=lambda: _env("AUTO_DEMOTE", "on") == "on")
+    worm_dir: str = field(default_factory=lambda: _env("WORM_DIR", "./var/worm"))
+    worm_s3_bucket: str = field(default_factory=lambda: _env("WORM_S3_BUCKET", ""))
+    worm_retention_days: int = field(default_factory=lambda: int(_env("WORM_RETENTION_DAYS", "3653")))  # 10 years
+    anchor_key: str = field(default_factory=lambda: _env("ANCHOR_KEY", "dev-only-anchor-key"))
     cors_origins: tuple[str, ...] = field(
         default_factory=lambda: tuple(_env("CORS_ORIGINS", "http://localhost:5173,http://localhost:8080").split(","))
     )

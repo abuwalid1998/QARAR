@@ -79,6 +79,7 @@ MODULES = {
     "M1.schedule": "Payment release scheduling (MILP)",
     "M1.outage_reroute": "Provider-outage rerouting (LP, min-cost flow) + Monte Carlo + DES",
     "M1.system_heatmap": "System-wide intraday liquidity heat map across participants (Regulator Edition)",
+    "M1.intraday_credit": "Central-bank intraday credit and collateral recommendation (LP, Regulator Edition)",
     "M2.allocation": "Credit portfolio allocation (MILP) + efficient frontier",
     "M3.triage": "AML alert selection & analyst assignment (CP-SAT)",
     "M3.quality_backtest": "AML triage quality back-test vs first-in-first-out (BR-AML-07)",
@@ -89,7 +90,7 @@ MODULES = {
     "STUDIO.reverse_stress": "Reverse stress test (bisection)",
 }
 
-ModuleKey = Literal["M1.buffer", "M1.schedule", "M1.outage_reroute", "M1.system_heatmap", "M2.allocation", "M3.triage", "M3.quality_backtest",
+ModuleKey = Literal["M1.buffer", "M1.schedule", "M1.outage_reroute", "M1.system_heatmap", "M1.intraday_credit", "M2.allocation", "M3.triage", "M3.quality_backtest",
                     "M4.schedule",
                     "STUDIO.credit_stress", "STUDIO.deposit_run", "STUDIO.contagion", "STUDIO.reverse_stress"]
 
@@ -115,7 +116,7 @@ class RunIn(BaseModel):
 # Editions (BRD section 4): which modules each edition licenses. "all" is the development build.
 EDITION_EXCLUDES: dict[str, set[str]] = {
     "regulator": {"M2.allocation"},
-    "bank": {"M4.schedule", "M1.system_heatmap"},
+    "bank": {"M4.schedule", "M1.system_heatmap", "M1.intraday_credit"},
     "all": set(),
 }
 

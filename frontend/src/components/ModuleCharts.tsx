@@ -110,6 +110,50 @@ export function ModuleCharts({ run }: { run: RunResults }) {
         </div>
       );
     }
+    case "M1.intraday_credit": {
+      const ps = r.participants.filter((x: any) => x.gap > 0 || x.credit_line > 0);
+      const classes = Object.keys(r.collateral_by_class);
+      const CL: Record<string, { en: string; ar: string }> = {
+        cb_bills: { en: "Central-bank bills", ar: "أذونات البنك المركزي" }, govt_bonds: { en: "Government bonds", ar: "سندات حكومية" },
+        covered_bonds: { en: "Covered bonds", ar: "سندات مغطاة" }, corporate_bonds: { en: "Corporate bonds", ar: "سندات شركات" } };
+      return (
+        <div className="stack">
+          <div className="grid-2">
+            <div className="sheet">
+              <h2>{L(lang, "Need above own liquidity, and the credit line recommended", "الحاجة فوق السيولة الذاتية والخط الائتماني الموصى به")}</h2>
+              <Chart option={{
+                xAxis: { type: "category", data: ps.map((x: any) => x.institution_id) }, yAxis: { type: "value", name: "USD m" },
+                series: [
+                  { name: L(lang, "Gap", "الفجوة"), type: "bar", data: ps.map((x: any) => x.gap) },
+                  { name: L(lang, "Credit line", "الخط الائتماني"), type: "bar", data: ps.map((x: any) => x.credit_line) },
+                  { name: L(lang, "Uncovered", "غير مغطى"), type: "bar", data: ps.map((x: any) => x.uncovered), itemStyle: { color: cssVar("--chart-4") } },
+                ],
+              }} />
+            </div>
+            <div className="sheet">
+              <h2>{L(lang, "Collateral pledged", "الضمانات المرهونة")}</h2>
+              <Chart option={{
+                tooltip: { trigger: "item" },
+                series: [{ type: "pie", radius: ["45%", "70%"], label: { formatter: "{b}\n{d}%" },
+                  data: classes.filter((k) => r.collateral_by_class[k] > 0).map((k) => ({ name: CL[k]?.[lang] ?? k, value: r.collateral_by_class[k] })) }],
+              }} />
+            </div>
+          </div>
+          <div className="sheet">
+            <h2>{L(lang, "Recommendation by participant", "التوصية لكل مشارك")}</h2>
+            <DataTable rows={ps} cols={[
+              { key: "institution_id", label: L(lang, "Participant", "المشارك") },
+              { key: "need", label: L(lang, `Need (P${r.quantile})`, `الحاجة (P${r.quantile})`), num: true },
+              { key: "available", label: L(lang, "Own liquidity", "السيولة الذاتية"), num: true },
+              { key: "credit_line", label: L(lang, "Credit line", "الخط الائتماني"), num: true },
+              { key: "collateral", label: L(lang, "Collateral", "الضمانات"), render: (x: any) => Object.entries(x.collateral).map(([k, v]: any) => `${CL[k]?.[lang] ?? k}: ${num(v, lang)}`).join("، ") },
+              { key: "breach_before", label: L(lang, "P(breach) before", "احتمال التجاوز قبل"), num: true },
+              { key: "breach_after", label: L(lang, "after", "بعد"), num: true },
+            ]} />
+          </div>
+        </div>
+      );
+    }
     case "M1.schedule": {
       const T = r.cumulative_usage.length;
       return (

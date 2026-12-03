@@ -46,6 +46,7 @@ export const MODULE_LABEL: Record<string, { en: string; ar: string }> = {
   "M1.schedule": { en: "Payment release schedule", ar: "جدولة إطلاق المدفوعات" },
   "M1.outage_reroute": { en: "Provider-outage rerouting", ar: "إعادة التوجيه عند انقطاع المزود" },
   "M1.system_heatmap": { en: "System liquidity heat map", ar: "خريطة حرارية لسيولة النظام" },
+  "M1.intraday_credit": { en: "Intraday credit & collateral", ar: "الائتمان خلال اليوم والضمانات" },
   "M2.allocation": { en: "Lending allocation", ar: "توزيع الإقراض" },
   "M3.triage": { en: "AML alert triage", ar: "فرز تنبيهات غسل الأموال" },
   "M3.quality_backtest": { en: "Triage quality back-test", ar: "اختبار رجعي لجودة الفرز" },
@@ -71,7 +72,7 @@ export const STATUS_LABEL: Record<string, { en: string; ar: string }> = {
   succeeded: { en: "Succeeded", ar: "نجح" }, failed: { en: "Failed", ar: "فشل" }, infeasible: { en: "Infeasible", ar: "غير ممكن" },
   running: { en: "Running", ar: "قيد التشغيل" }, queued: { en: "Queued", ar: "في الانتظار" }, blocked: { en: "Blocked", ar: "موقوف" },
   production: { en: "Production", ar: "إنتاج" }, validated: { en: "Validated", ar: "معتمد" }, submitted: { en: "Submitted", ar: "مقدم" },
-  development: { en: "Development", ar: "تطوير" }, retired: { en: "Retired", ar: "متقاعد" },
+  development: { en: "Development", ar: "تطوير" }, suspended: { en: "Suspended", ar: "موقوف مؤقتًا" }, retired: { en: "Retired", ar: "متقاعد" },
   green: { en: "Within limits", ar: "ضمن الحدود" }, amber: { en: "Watch", ar: "مراقبة" }, red: { en: "Breach", ar: "تجاوز" },
 };
 

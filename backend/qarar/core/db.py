@@ -144,6 +144,28 @@ class DataLoad(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class DataSource(Base):
+    """A registered read-only source (BR-CORE-01). Connection secrets are never stored here."""
+
+    __tablename__ = "data_source"
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    name: Mapped[str] = mapped_column(String(80), unique=True)
+    kind: Mapped[str] = mapped_column(String(10))  # sql | rest
+    entity: Mapped[str] = mapped_column(String(60))
+    config: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    created_by: Mapped[str] = mapped_column(String(80))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class SystemJob(Base):
+    """Daily platform jobs (model monitoring, audit anchors) run by the scheduler pod."""
+
+    __tablename__ = "system_job"
+    name: Mapped[str] = mapped_column(String(60), primary_key=True)
+    last_run_day: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    last_result: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+
+
 class IdempotencyRecord(Base):
     __tablename__ = "idempotency"
     key: Mapped[str] = mapped_column(String(200), primary_key=True)

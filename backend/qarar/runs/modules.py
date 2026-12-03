@@ -7,7 +7,7 @@ Each module exposes a form spec (so business users edit limits without code, BR-
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
@@ -42,8 +42,6 @@ FORM_SPECS: dict[str, list[dict]] = {
         F("institution_id", "Participant", "المشارك", "BANK01", "parameters", "text"),
         F("alpha", "Max settlement-failure probability", "أقصى احتمال لفشل التسوية", 0.001, min=0.0001, max=0.1, step=0.0001),
         F("rule_based_buffer", "Current rule-based buffer (USD m)", "الاحتياطي الحالي القائم على القواعد (مليون دولار)", 25.0, "parameters", min=0),
-        F("forecast_model", "Forecast model", "نموذج التنبؤ", "lgbm_quantile", "parameters", "select",
-          options=["lgbm_quantile", "seasonal_naive"]),
         F("bucket_minutes", "Time bucket (minutes)", "الفترة الزمنية (دقيقة)", 60, "parameters", "select", options=[60, 30, 15]),
         F("horizon_days", "Horizon (business days)", "الأفق (أيام عمل)", 1, "parameters", min=1, max=5, step=1),
     ],
@@ -54,10 +52,11 @@ FORM_SPECS: dict[str, list[dict]] = {
     ],
     "M1.schedule": [
         F("institution_id", "Participant", "المشارك", "BANK01", "parameters", "text"),
-        F("n_payments", "Queued payments", "المدفوعات في قائمة الانتظار", 40, "parameters", min=5, max=5000, step=1),
+        F("n_payments", "Queued payments", "المدفوعات في قائمة الانتظار", 40, "parameters", min=5, max=50000, step=1),
         F("opening_balance", "Opening balance B0 (USD m)", "الرصيد الافتتاحي (مليون دولار)", 5.0, min=0),
         F("intraday_credit", "Intraday credit line (USD m)", "خط الائتمان خلال اليوم (مليون دولار)", 40.0, min=0),
         F("gamma", "Delay-cost weight γ", "وزن تكلفة التأخير γ", 0.01, "objective", min=0, max=1, step=0.001),
+        F("bucket_minutes", "Time bucket (minutes)", "الفترة الزمنية (دقيقة)", 60, "parameters", "select", options=[60, 30, 15]),
     ],
     "M1.outage_reroute": [
         F("n_institutions", "Institutions", "المؤسسات", 10, "parameters", min=2, max=25, step=1),
@@ -66,6 +65,13 @@ FORM_SPECS: dict[str, list[dict]] = {
         F("critical_priority_unrouted", "Critical volume left unrouted", "حجم المدفوعات الحرجة غير الموجه", 0, min=0, max=0,
           readonly=True),
         F("extra_capacity_unit_cost", "Unit cost of extra capacity", "تكلفة وحدة السعة الإضافية", 20.0, "objective", min=0),
+    ],
+    "M1.intraday_credit": [
+        F("n_participants", "Participants", "المشاركون", 25, "parameters", min=2, max=100, step=1),
+        F("quantile", "Need quantile (%)", "شريحة الحاجة (%)", 99, "parameters", min=50, max=99.9, step=0.1),
+        F("alpha", "Max acceptable breach probability", "أقصى احتمال تجاوز مقبول", 0.01, min=0.0001, max=0.2, step=0.001),
+        F("system_cap", "System intraday credit cap (USD m)", "سقف الائتمان خلال اليوم للنظام (مليون دولار)", 60.0, min=0),
+        F("participant_cap_multiple", "Per-participant cap (x own liquidity)", "سقف المشارك (× سيولته)", 1.0, min=0, max=5, step=0.1),
     ],
     "M2.allocation": [
         F("n_applications", "Applications in pipeline", "الطلبات قيد الدراسة", 300, "parameters", min=10, max=50000, step=10),
@@ -126,6 +132,11 @@ class Ctx:
     paths: int
     policy: SolverPolicy
     shadow: bool = False
+    impls: dict[str, str] = field(default_factory=dict)  # model_id -> implementation resolved from the registry
+
+    @property
+    def flow_model(self) -> str:
+        return self.impls.get("m1.flow_forecast", "lgbm_quantile")
 
     def shock(self, kind: str) -> dict[str, Any] | None:
         return next((s for s in self.shocks if s["type"] == kind), None)
@@ -150,7 +161,7 @@ def _m1_buffer_inputs(c: Ctx) -> dict[str, Any]:
 
 def _m1_buffer(c: Ctx, inp: dict[str, Any]) -> dict[str, Any]:
     p = c.params
-    model = "seasonal_naive" if c.shadow else p["forecast_model"]
+    model = c.flow_model  # the validated production forecaster (the challenger in shadow runs)
     buckets = 1440 // int(p.get("bucket_minutes", 60))
     fc = f_liq.forecast_participant(p["institution_id"], seed=7, model=model, buckets=buckets,
                                     horizon_days=int(p.get("horizon_days", 1)))
@@ -202,17 +213,10 @@ def _m1_heatmap(c: Ctx, inp: dict[str, Any]) -> dict[str, Any]:
     n = int(p["n_participants"])
     q = float(p["quantile"])
     alpha = float(p["alpha"])
-    paths_n = max(500, min(c.paths, 4000))
-    spike = c.shock("payment_spike")
-    vol = (spike or {}).get("volume_multiplier", 1.0)
-    common = np.random.default_rng(c.seed).standard_normal(paths_n)
+    usages, vol, paths_n = _participant_usage(c, n)
     avail = inp["available"].set_index("institution_id").available
     rows, sys_usage = [], None
-    for i in range(n):
-        iid = f"BANK{i + 1:02d}"
-        fc = f_liq.forecast_participant(iid, seed=7, n_participants=n)
-        ncp = f_liq.sample_ncp_paths(fc, paths_n, c.seed + 1000 + i, volume_shock=vol, common=common)
-        usage = np.maximum(-ncp, 0.0)
+    for iid, usage in usages.items():
         sys_usage = usage if sys_usage is None else sys_usage + usage
         uq = np.percentile(usage, q, axis=0)
         a = float(avail[iid])
@@ -240,6 +244,86 @@ def _m1_heatmap(c: Ctx, inp: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _participant_usage(c: Ctx, n: int) -> tuple[dict[str, np.ndarray], float, int]:
+    """Intraday liquidity usage paths max(0, -NCP) per participant, sharing one common factor (correlated stress)."""
+    paths_n = max(500, min(c.paths, 4000))
+    vol = (c.shock("payment_spike") or {}).get("volume_multiplier", 1.0)
+    common = np.random.default_rng(c.seed).standard_normal(paths_n)
+    out = {}
+    for i in range(n):
+        iid = f"BANK{i + 1:02d}"
+        fc = f_liq.forecast_participant(iid, seed=7, n_participants=n, model=c.flow_model)
+        out[iid] = np.maximum(-f_liq.sample_ncp_paths(fc, paths_n, c.seed + 1000 + i, volume_shock=vol, common=common), 0.0)
+    return out, vol, paths_n
+
+
+def _m1_credit_inputs(c: Ctx) -> dict[str, Any]:
+    from ..optimize.m1_credit import COLLATERAL
+
+    base = _m1_heatmap_inputs(c)
+    rng = syn.rng_for(7, "collateral")
+    rows = []
+    for r in base["available"].itertuples():
+        for cls in COLLATERAL:
+            rows.append((r.institution_id, cls, round(float(r.available * rng.uniform(0.0, 0.9)), 3)))
+    return {**base, "holdings": pd.DataFrame(rows, columns=["institution_id", "collateral", "amount"])}
+
+
+def _m1_credit(c: Ctx, inp: dict[str, Any]) -> dict[str, Any]:
+    """BR-LPR-08: recommend central-bank intraday credit lines and collateral for participants at risk."""
+    from ..optimize import m1_credit
+
+    p = c.params
+    n = int(p["n_participants"])
+    q = float(p["quantile"])
+    usages, vol, paths_n = _participant_usage(c, n)
+    avail = inp["available"].set_index("institution_id").available
+    need = {i: float(np.percentile(u.max(axis=1), q)) for i, u in usages.items()}
+    tot_av = float(avail.iloc[:n].sum())
+    part = pd.DataFrame({"institution_id": list(usages), "need": [need[i] for i in usages],
+                         "available": [float(avail[i]) for i in usages],
+                         "weight": [1.0 + float(avail[i]) / tot_av * n for i in usages]})
+    pol = m1_credit.CreditPolicy(system_cap=float(p["system_cap"]), participant_cap_multiple=float(p["participant_cap_multiple"]))
+    r = m1_credit.optimize(part, inp["holdings"], pol, c.policy)
+    if "participants" not in r:
+        return {"status": "infeasible", "headline": {"en": "No credit allocation satisfies the central bank's limits",
+                                                     "ar": "لا يوجد توزيع ائتمان يحقق حدود البنك المركزي"},
+                "kpis": [], "results": r, "binding_constraints": [], "invariants": _ok([])}
+    lines = {x["institution_id"]: x["credit_line"] for x in r["participants"]}
+    before = m1_credit.residual_breach(usages, {i: float(avail[i]) for i in usages}, {})
+    after = m1_credit.residual_breach(usages, {i: float(avail[i]) for i in usages}, lines)
+    hc = {k: v[0] for k, v in pol.collateral.items()}
+    errs = []
+    for x in r["participants"]:
+        cover = sum((1 - hc[k]) * v for k, v in x["collateral"].items())
+        x["breach_before"], x["breach_after"] = before[x["institution_id"]], after[x["institution_id"]]
+        if x["credit_line"] > cover + 0.0005 * (1 + len(x["collateral"])):  # reported values are rounded to 0.001
+            errs.append(f"{x['institution_id']} credit line exceeds haircut collateral")
+    if r["total_credit"] > pol.system_cap + 1e-6:
+        errs.append("system intraday credit cap exceeded")
+    alpha = float(p["alpha"])
+    risk_before = sum(1 for v in before.values() if v > alpha)
+    risk_after = sum(1 for v in after.values() if v > alpha)
+    n_lines = sum(1 for v in lines.values() if v > 1e-6)
+    r["quantile"], r["paths"], r["volume_shock"] = q, paths_n, vol
+    binding = ([{"family": "system intraday credit cap", "label_en": "System intraday credit cap",
+                 "label_ar": "سقف الائتمان خلال اليوم للنظام", "dual": r["system_cap_dual"]}] if r["system_cap_binding"] else []) + \
+              [{"family": "participant cap", "institution_id": x["institution_id"]} for x in r["participants"] if x["binding_participant_cap"]]
+    return {
+        "headline": {"en": f"Extend {r['total_credit']:.1f}m intraday credit to {n_lines} participants: those at risk fall from "
+                           f"{risk_before} to {risk_after}; {r['uncovered']:.1f}m of need stays uncovered",
+                     "ar": f"منح ائتمان خلال اليوم بقيمة {r['total_credit']:.1f} مليون لـ {n_lines} مشاركين: ينخفض عدد المعرضين للخطر من "
+                           f"{risk_before} إلى {risk_after}؛ ويبقى {r['uncovered']:.1f} مليون من الحاجة غير مغطى"},
+        "kpis": [K("total_credit", "Recommended intraday credit", "الائتمان خلال اليوم الموصى به", r["total_credit"], "USD m"),
+                 K("at_risk_before", "Participants at risk before", "المعرضون للخطر قبل", risk_before, "", "lower"),
+                 K("at_risk_after", "Participants at risk after", "المعرضون للخطر بعد", risk_after, "", "lower"),
+                 K("uncovered", "Uncovered need", "الحاجة غير المغطاة", r["uncovered"], "USD m", "lower"),
+                 K("cap_value", "Value of +1m system credit capacity", "قيمة +1 مليون من سقف الائتمان", r["system_cap_dual"], "")],
+        "results": r, "binding_constraints": binding, "invariants": _ok(errs),
+        "recommendation": {"title": f"Intraday credit plan: {r['total_credit']:.1f}m to {n_lines} participants"},
+    }
+
+
 def _m1_heatmap_inputs(c: Ctx) -> dict[str, Any]:
     n = int(c.params["n_participants"])
     hist = f_liq._history(7, n, 24)
@@ -250,12 +334,13 @@ def _m1_heatmap_inputs(c: Ctx) -> dict[str, Any]:
 
 
 def _m1_schedule_inputs(c: Ctx) -> dict[str, Any]:
-    return {"payments": syn.queued_payments(int(c.params["n_payments"]), seed=c.seed % 10_000)}
+    buckets = 1440 // int(c.params.get("bucket_minutes", 60))
+    return {"payments": syn.queued_payments(int(c.params["n_payments"]), buckets=buckets, seed=c.seed % 10_000)}
 
 
 def _m1_schedule(c: Ctx, inp: dict[str, Any]) -> dict[str, Any]:
     p = c.params
-    fc = f_liq.forecast_participant(p["institution_id"], seed=7)
+    fc = f_liq.forecast_participant(p["institution_id"], seed=7, buckets=1440 // int(p.get("bucket_minutes", 60)), model=c.flow_model)
     r = m1.schedule_payments(inp["payments"], fc.inflow[0.5], base_outflow=fc.outflow[0.5] * 0.5,
                              opening_balance=float(p["opening_balance"]), intraday_credit=float(p["intraday_credit"]),
                              gamma=float(p["gamma"]), policy=c.policy)
@@ -599,6 +684,7 @@ HANDLERS: dict[str, ModuleHandler] = {
     "M1.buffer": ModuleHandler(_m1_buffer_inputs, _m1_buffer),
     "M1.schedule": ModuleHandler(_m1_schedule_inputs, _m1_schedule),
     "M1.system_heatmap": ModuleHandler(_m1_heatmap_inputs, _m1_heatmap),
+    "M1.intraday_credit": ModuleHandler(_m1_credit_inputs, _m1_credit),
     "M1.outage_reroute": ModuleHandler(_m1_reroute_inputs, _m1_reroute),
     "M2.allocation": ModuleHandler(_m2_inputs, _m2, "loan_application", "applications"),
     "M3.triage": ModuleHandler(_m3_inputs, _m3, "aml_alert", "alerts"),

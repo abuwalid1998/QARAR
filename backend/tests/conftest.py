@@ -11,6 +11,7 @@ os.environ["QARAR_SNAPSHOT_DIR"] = str(_tmp / "snapshots")
 os.environ["QARAR_AUTH_MODE"] = "dev"
 os.environ["QARAR_LLM_BASE_URL"] = ""
 os.environ["QARAR_SCHEDULER"] = "off"  # tests drive scheduling.tick() explicitly
+os.environ["QARAR_WORM_DIR"] = str(_tmp / "worm")
 
 from fastapi.testclient import TestClient  # noqa: E402
 

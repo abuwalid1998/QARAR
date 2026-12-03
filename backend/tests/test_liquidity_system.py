@@ -66,3 +66,25 @@ def test_edition_gating(client, monkeypatch, edition, blocked, allowed):
     finally:
         monkeypatch.delenv("QARAR_EDITION")
         config.get_settings.cache_clear()
+
+
+def test_intraday_credit_module(client, monkeypatch):
+    r = client.post("/api/v1/runs", json={"problem": {"module": "M1.intraday_credit", "parameters": {"n_participants": 8, "system_cap": 5}},
+                                          "monte_carlo_paths": 800}, headers=H("omar.overseer"))
+    st = wait_run(client, r.json()["run_id"])
+    assert st["status"] == "succeeded", st
+    res = client.get(f"/api/v1/runs/{st['run_id']}/results", headers=H("omar.overseer")).json()
+    assert res["invariants"]["passed"]
+    out = res["results"]
+    assert out["total_credit"] <= 5 + 1e-6
+    k = {x["key"]: x["value"] for x in res["kpis"]}
+    assert k["at_risk_after"] <= k["at_risk_before"]
+    for p in out["participants"]:
+        assert p["breach_after"] <= p["breach_before"] + 1e-9
+    monkeypatch.setenv("QARAR_EDITION", "bank")
+    config.get_settings.cache_clear()
+    try:
+        assert client.post("/api/v1/runs", json={"problem": {"module": "M1.intraday_credit"}}, headers=H("omar.overseer")).status_code == 403
+    finally:
+        monkeypatch.delenv("QARAR_EDITION")
+        config.get_settings.cache_clear()

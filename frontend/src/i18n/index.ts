@@ -6,7 +6,19 @@ const en = {
   nav: {
     overview: "Overview", liquidity: "Liquidity & payments", credit: "Credit portfolio", aml: "AML triage",
     supervision: "Supervision planning", studio: "Scenario studio", approvals: "Approvals", assistant: "Assistant",
-    models: "Models", audit: "Audit trail", schedules: "Schedules",
+    models: "Models", audit: "Audit trail", schedules: "Schedules", data: "Data",
+  },
+  data: {
+    title: "Data", lead: "Load data from files, read-only database extracts or REST feeds. Customer identifiers are pseudonymised, every load is quality-checked, and a load that fails a critical check is quarantined and cannot feed a run.",
+    loads: "Loads", empty: "No data loaded yet. Upload a file or pull a source.", when: "When", source: "Source", entity: "Entity", rows: "Rows",
+    failures: "Critical failures", detail: "Load", accepted: "Accepted: all critical checks passed.",
+    quarantined: "Quarantined: a critical check failed. Fix the source data and load it again.",
+    rule: "Rule", kind: "Kind", column: "Column", critical: "Critical", result: "Result", detail_col: "Detail", lineage: "Lineage",
+    file: "File", batch: "Load batch", transform: "Transformation", pseudonymised: "Pseudonymised fields",
+    upload: "Upload a file", formats: "CSV, XLSX, JSON or ISO 20022 XML (pacs.008, pacs.009, camt.053).", control_total: "Control total (optional)",
+    control_column: "Column to reconcile", upload_btn: "Upload and check", sources: "Sources", pull: "Pull now", query: "SELECT extract",
+    sql_hint: "Read-only: one SELECT statement. The connection comes from QARAR_SOURCE_{{name}}_URL, provisioned by the platform team.",
+    records_path: "Records path", rest_hint: "GET only, HTTPS, and the host must be on the platform's allow-list.", add_source: "Add source",
   },
   schedules: {
     title: "Schedules", lead: "Recurring runs and reports. Each run starts as its owner, on business days only if you choose, and lands as a draft for approval.",
@@ -64,9 +76,12 @@ const en = {
     removed: "Removed unsupported statements", examples: "Try",
   },
   models: { title: "Model registry", lead: "Only validated production versions run for recommendations. Challengers run in shadow.",
-    monitoring: "Monitoring", validate: "Validate", promote: "Promote" },
+    monitoring: "Monitoring", validate: "Validate", promote: "Promote", run_cycle: "Run monitoring now",
+    cycle_hint: "Runs daily at 06:15. Amber or red readings alert validators; a red reading demotes the model to its last validated version, and the demoted version must be re-validated." },
   audit: { title: "Audit trail", lead: "Append-only and hash-chained. Each event stores the hash of the one before it.",
-    verify: "Verify chain", filter: "Filter by entity or actor" },
+    verify: "Verify chain", filter: "Filter by entity or actor", anchors: "Daily WORM anchors",
+    anchors_hint: "Each night the chain's head hash is signed and written to write-once storage. A chain rewritten after anchoring no longer matches.",
+    no_anchors: "No anchors yet; the first is written at 23:55." },
   common: { loading: "Loading…", error: "Something went wrong", close: "Close", yes: "yes", no: "no", all: "All" },
 };
 
@@ -75,7 +90,19 @@ const ar: typeof en = {
   nav: {
     overview: "نظرة عامة", liquidity: "السيولة والمدفوعات", credit: "المحفظة الائتمانية", aml: "فرز تنبيهات غسل الأموال",
     supervision: "تخطيط الرقابة", studio: "استوديو السيناريوهات", approvals: "الموافقات", assistant: "المساعد",
-    models: "النماذج", audit: "سجل التدقيق", schedules: "الجداول الزمنية",
+    models: "النماذج", audit: "سجل التدقيق", schedules: "الجداول الزمنية", data: "البيانات",
+  },
+  data: {
+    title: "البيانات", lead: "حمّل البيانات من الملفات أو مستخرجات قواعد البيانات للقراءة فقط أو واجهات REST. تُستبدل معرّفات العملاء بأسماء مستعارة، ويُفحص كل تحميل للجودة، ويُعزل التحميل الذي يفشل في فحص حرج فلا يغذي أي تشغيل.",
+    loads: "التحميلات", empty: "لم تُحمَّل بيانات بعد. ارفع ملفًا أو اسحب من مصدر.", when: "الوقت", source: "المصدر", entity: "الكيان", rows: "الصفوف",
+    failures: "إخفاقات حرجة", detail: "التحميل", accepted: "مقبول: نجحت جميع الفحوص الحرجة.",
+    quarantined: "معزول: فشل فحص حرج. صحّح بيانات المصدر وأعد التحميل.",
+    rule: "القاعدة", kind: "النوع", column: "العمود", critical: "حرج", result: "النتيجة", detail_col: "التفاصيل", lineage: "تتبع المصدر",
+    file: "الملف", batch: "دفعة التحميل", transform: "التحويل", pseudonymised: "الحقول ذات الأسماء المستعارة",
+    upload: "رفع ملف", formats: "CSV أو XLSX أو JSON أو ISO 20022 XML (pacs.008، pacs.009، camt.053).", control_total: "المجموع الرقابي (اختياري)",
+    control_column: "العمود المطابق", upload_btn: "رفع وفحص", sources: "المصادر", pull: "اسحب الآن", query: "مستخرج SELECT",
+    sql_hint: "للقراءة فقط: عبارة SELECT واحدة. يأتي الاتصال من QARAR_SOURCE_{{name}}_URL الذي يجهزه فريق المنصة.",
+    records_path: "مسار السجلات", rest_hint: "GET فقط وعبر HTTPS، ويجب أن يكون المضيف على قائمة السماح.", add_source: "إضافة مصدر",
   },
   schedules: {
     title: "الجداول الزمنية", lead: "تشغيلات وتقارير متكررة. يبدأ كل تشغيل باسم مالكه، وفي أيام العمل فقط إن اخترت، ويصل كمسودة للاعتماد.",
@@ -133,9 +160,12 @@ const ar: typeof en = {
     removed: "حُذفت عبارات غير مدعومة", examples: "جرّب",
   },
   models: { title: "سجل النماذج", lead: "لا تعمل للتوصيات إلا الإصدارات المعتمدة في الإنتاج. النماذج المنافسة تعمل في الظل.",
-    monitoring: "المراقبة", validate: "اعتماد", promote: "ترقية" },
+    monitoring: "المراقبة", validate: "اعتماد", promote: "ترقية", run_cycle: "شغّل المراقبة الآن",
+    cycle_hint: "تعمل يوميًا الساعة 06:15. القراءات الكهرمانية أو الحمراء تنبّه المدققين؛ والقراءة الحمراء تعيد النموذج إلى آخر نسخة معتمدة، ويجب اعتماد النسخة المخفّضة مجددًا." },
   audit: { title: "سجل التدقيق", lead: "سجل إلحاقي فقط ومتسلسل بالتجزئة. كل حدث يخزن تجزئة الحدث السابق.",
-    verify: "تحقق من السلسلة", filter: "تصفية حسب الكيان أو المستخدم" },
+    verify: "تحقق من السلسلة", filter: "تصفية حسب الكيان أو المستخدم", anchors: "المراسي اليومية غير القابلة للتعديل",
+    anchors_hint: "كل ليلة تُوقَّع بصمة رأس السلسلة وتُكتب في تخزين للكتابة مرة واحدة. أي سلسلة يعاد كتابتها بعد ذلك لا تطابق.",
+    no_anchors: "لا توجد مراسٍ بعد؛ تُكتب الأولى الساعة 23:55." },
   common: { loading: "جارٍ التحميل…", error: "حدث خطأ", close: "إغلاق", yes: "نعم", no: "لا", all: "الكل" },
 };
 

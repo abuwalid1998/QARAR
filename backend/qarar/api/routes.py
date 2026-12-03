@@ -20,7 +20,7 @@ from ..core.db import DataLoad, IdempotencyRecord, Recommendation, Run, get_sess
 from ..core.errors import ProblemError, conflict, forbidden, not_found, unprocessable
 from ..core.security import DEV_DIRECTORY, Principal, Role, current_principal, require
 from ..core.util import new_id, to_jsonable, utcnow
-from ..data import ingest, quality
+from ..data import connectors, ingest, quality
 from ..data import synthetic as syn
 from ..core import calendar as cal
 from ..core.db import EmailOutbox, Holiday
@@ -81,25 +81,78 @@ def me(p: Principal = Depends(ANY_USER), s: Session = Depends(get_session)) -> d
 async def register_load(source: str, entity: str = Form(...), file: UploadFile = File(...),
                         control_total: float | None = Form(None), control_column: str | None = Form(None),
                         p: Principal = Depends(require(Role.DATA_STEWARD)), s: Session = Depends(get_session)) -> dict[str, Any]:
-    if entity not in quality.DEFAULT_RULES:
-        raise unprocessable(f"entity must be one of {sorted(quality.DEFAULT_RULES)}")
     content = await file.read()
     try:
         df = ingest.parse_file(file.filename or "upload.csv", content)
     except Exception as e:  # noqa: BLE001
         raise unprocessable(f"could not parse file: {e}") from e
-    load_id = new_id("load")
-    canon, lineage = ingest.canonicalise(df, source=source, filename=file.filename or "", load_id=load_id)
-    rules = list(quality.DEFAULT_RULES[entity])
-    if control_total is not None and control_column:
-        rules.append(quality.Rule("RECON-1", "reconciliation", control_column, params={"control_total": control_total}))
-    dq = quality.run_rules(canon, rules)
-    dl = DataLoad(id=load_id, source=source, entity=entity, filename=file.filename or "", rows=len(canon),
-                  status="accepted" if dq["passed"] else "quarantined", quality=dq, lineage=lineage, loaded_by=p.username)
-    s.add(dl)
-    audit.record(s, p.username, "dataset.loaded", "data_load", load_id,
-                 {"source": source, "entity": entity, "rows": len(canon), "status": dl.status, "sha256": lineage["content_sha256"]})
-    return {"load_id": load_id, "status": dl.status, "rows": dl.rows, "quality": dq, "lineage": lineage}
+    dl = connectors.ingest_frame(s, p, df, source=source, entity=entity, filename=file.filename or "",
+                                 control_total=control_total, control_column=control_column)
+    return {"load_id": dl.id, "status": dl.status, "rows": dl.rows, "quality": dl.quality, "lineage": dl.lineage}
+
+
+@router.get("/datasets/loads")
+def list_loads(limit: int = Query(100, le=1000), p: Principal = Depends(ANY_USER), s: Session = Depends(get_session)) -> list[dict[str, Any]]:
+    return [connectors.to_dict(x) for x in s.execute(select(DataLoad).order_by(DataLoad.created_at.desc()).limit(limit)).scalars()]
+
+
+@router.get("/datasets/loads/{load_id}")
+def get_load(load_id: str, p: Principal = Depends(ANY_USER), s: Session = Depends(get_session)) -> dict[str, Any]:
+    dl = s.get(DataLoad, load_id)
+    if dl is None:
+        raise not_found("data load", load_id)
+    return connectors.to_dict(dl, full=True)
+
+
+class SourceIn(BaseModel):
+    name: str = Field(pattern=r"^[a-z][a-z0-9_]{2,40}$")
+    kind: str = Field(pattern="^(sql|rest)$")
+    entity: str
+    config: dict[str, Any]
+
+
+@router.get("/datasets/sources")
+def list_sources(p: Principal = Depends(ANY_USER), s: Session = Depends(get_session)) -> list[dict[str, Any]]:
+    from ..core.db import DataSource
+    return [{"id": x.id, "name": x.name, "kind": x.kind, "entity": x.entity, "config": x.config, "created_by": x.created_by}
+            for x in s.execute(select(DataSource).order_by(DataSource.name)).scalars()]
+
+
+@router.post("/datasets/sources", status_code=201)
+def create_source(body: SourceIn, p: Principal = Depends(require(Role.DATA_STEWARD)), s: Session = Depends(get_session)) -> dict[str, Any]:
+    from ..core.db import DataSource
+    if body.entity not in quality.DEFAULT_RULES:
+        raise unprocessable(f"entity must be one of {sorted(quality.DEFAULT_RULES)}")
+    if body.kind == "sql":
+        if "query" not in body.config:
+            raise unprocessable("SQL sources need config.query")
+        connectors.validate_select(body.config["query"])
+    if body.kind == "rest" and "url" not in body.config:
+        raise unprocessable("REST sources need config.url")
+    if any(k.lower() in ("password", "token", "secret", "authorization", "api_key") for k in body.config):
+        raise unprocessable("Secrets must not be stored in source definitions; provision them in the platform vault")
+    if s.execute(select(DataSource).where(DataSource.name == body.name)).first():
+        raise conflict(f"source '{body.name}' already exists")
+    src = DataSource(id=new_id("src"), name=body.name, kind=body.kind, entity=body.entity, config=body.config, created_by=p.username)
+    s.add(src)
+    audit.record(s, p.username, "dataset.source_created", "data_source", src.id, body.model_dump())
+    return {"id": src.id, "name": src.name}
+
+
+@router.post("/datasets/sources/{sid}/pull", status_code=201)
+def pull_source(sid: str, p: Principal = Depends(require(Role.DATA_STEWARD)), s: Session = Depends(get_session)) -> dict[str, Any]:
+    from ..core.db import DataSource
+    src = s.get(DataSource, sid)
+    if src is None:
+        raise not_found("data source", sid)
+    try:
+        dl = connectors.pull(s, p, src)
+    except ProblemError:
+        raise
+    except Exception as e:  # noqa: BLE001 - connection or parse failures are reported, never leaked as 500s
+        audit.record(s, p.username, "dataset.pull_failed", "data_source", sid, {"error": str(e)[:300]})
+        raise ProblemError(502, "Source pull failed", str(e)[:300]) from e
+    return connectors.to_dict(dl, full=True)
 
 
 @router.get("/datasets/{source}/loads/{load_id}/quality")
@@ -356,28 +409,19 @@ def promote_model(model_id: str, version: str, p: Principal = Depends(require(Ro
 
 @router.get("/models/monitoring")
 def model_monitoring(p: Principal = Depends(ANY_USER), s: Session = Depends(get_session)) -> list[dict[str, Any]]:
-    from ..forecast import aml as f_aml
-    from ..forecast import credit as f_credit
-    from ..forecast import liquidity as f_liq
+    """Current readings against the B8 thresholds (read-only; ``POST /models/monitoring/run`` acts on them)."""
+    from ..registry import monitoring
+    rows = []
+    for model_id, fn in monitoring.CHECKS.items():
+        for r in fn(s):
+            rows.append({"model": model_id, **{k: (round(v, 4) if isinstance(v, float) else v) for k, v in r.items()}})
+    return rows
 
-    bt = f_liq.backtest_mape()
-    wm = max(bt["inflow_wmape"], bt["outflow_wmape"])
-    cov = min(bt["inflow_p90_coverage"], bt["outflow_p90_coverage"])
-    finished = list(s.execute(select(Run).where(Run.status == "succeeded").order_by(Run.created_at.desc()).limit(200)).scalars())
-    gap_hits = sum(1 for r in finished if ((r.solver or {}).get("mip_gap") or 0) > 0.01)
-    share = gap_hits / len(finished) if finished else 0.0
 
-    def rag(v: float, amber: float, red: float, higher_bad: bool = True) -> str:
-        if higher_bad:
-            return "red" if v > red else "amber" if v > amber else "green"
-        return "red" if v < red else "amber" if v < amber else "green"
-    return [
-        {"model": "m1.flow_forecast", "metric": "Weighted MAPE (rolling)", "value": round(wm, 4), "amber": 0.15, "red": 0.25, "status": rag(wm, 0.15, 0.25)},
-        {"model": "m1.flow_forecast", "metric": "P90 coverage", "value": round(cov, 4), "amber": 0.85, "red": 0.80, "status": rag(cov, 0.85, 0.80, False)},
-        {"model": "m2.pd_scorecard", "metric": "Gini (hold-out)", "value": round(f_credit.train().gini, 4), "amber": None, "red": None, "status": "green"},
-        {"model": "m3.aml_classifier", "metric": "AUC (hold-out)", "value": round(f_aml.train().auc, 4), "amber": None, "red": None, "status": "green"},
-        {"model": "optimizers", "metric": "Runs ending with gap > 1%", "value": round(share, 4), "amber": 0.10, "red": 0.25, "status": rag(share, 0.10, 0.25)},
-    ]
+@router.post("/models/monitoring/run")
+def model_monitoring_run(p: Principal = Depends(require(Role.VALIDATOR)), s: Session = Depends(get_session)) -> list[dict[str, Any]]:
+    from ..registry import monitoring
+    return monitoring.run_cycle(s, actor=p.username)
 
 
 # -------------------------------------------------------------------------------------------- assistant
@@ -467,6 +511,22 @@ def audit_verify(p: Principal = Depends(require(Role.AUDITOR)), s: Session = Dep
 @router.get("/audit/anchor")
 def audit_anchor(p: Principal = Depends(require(Role.AUDITOR)), s: Session = Depends(get_session)) -> dict[str, Any]:
     return audit.anchor(s)
+
+
+@router.get("/audit/anchors")
+def audit_anchors(p: Principal = Depends(require(Role.AUDITOR)), s: Session = Depends(get_session)) -> dict[str, Any]:
+    """WORM-anchored daily head hashes and whether the database chain still matches them (GOV-06)."""
+    from ..audit import anchors
+    return anchors.verify(s)
+
+
+@router.post("/audit/anchors", status_code=201)
+def audit_anchor_now(p: Principal = Depends(require(Role.ADMIN)), s: Session = Depends(get_session)) -> dict[str, Any]:
+    from ..audit import anchors
+    try:
+        return anchors.export(s)
+    except RuntimeError as e:
+        raise conflict(str(e)) from e
 
 
 @router.get("/audit/lineage/{rec_id}")

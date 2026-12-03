@@ -101,14 +101,18 @@ def intraday_flow_history(n_participants: int = 5, days: int = 60, buckets: int 
 
 
 def queued_payments(n: int = 40, buckets: int = 24, seed: int = 7) -> pd.DataFrame:
+    """Queued large payments with release windows. Windows are 2-10 hours long whatever the bucket size, and
+    values are scaled so that a long queue still represents one realistic day of large-value traffic."""
     rng = rng_for(seed, "queued")
-    e = rng.integers(0, buckets - 6, n)
-    window = rng.integers(2, 10, n)
+    f = buckets // 24  # buckets per hour
+    e = rng.integers(0, buckets - 6 * f, n)
+    window = rng.integers(2 * f, 10 * f, n)
     d = np.minimum(e + window, buckets - 1)
     pri = rng.choice(["critical", "high", "normal"], n, p=[0.15, 0.35, 0.5])
+    scale = min(1.0, 40 / n)
     return pd.DataFrame({
         "payment_id": [f"PAY{i:05d}" for i in range(n)],
-        "value": np.round(rng.lognormal(0.3, 0.9, n), 3),  # USD millions
+        "value": np.round(rng.lognormal(0.3, 0.9, n) * scale, 4),  # USD millions
         "earliest": e, "deadline": d, "priority": pri,
     })
 

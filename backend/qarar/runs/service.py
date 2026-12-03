@@ -142,12 +142,13 @@ def execute(run_id: str) -> None:
         module = run.module
         seed, paths, mode, tl = run.seed, run.monte_carlo_paths, run.mode, run.time_limit_s
         shadow = bool((run.solver or {}).get("shadow"))
+        impls = registry.implementations(s, module, shadow=shadow)
     emit(run_id, "running")
     timings: dict[str, float] = {}
     try:
         h = modules.HANDLERS[module]
         ctx = modules.Ctx(params=params, shocks=shocks, seed=seed, paths=paths,
-                          policy=SolverPolicy.for_mode(mode, tl), shadow=shadow)
+                          policy=SolverPolicy.for_mode(mode, tl), shadow=shadow, impls=impls)
         t0 = time.perf_counter()
         inputs = h.inputs(ctx)
         dq = modules.data_quality(module, inputs)

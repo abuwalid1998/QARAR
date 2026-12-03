@@ -8,6 +8,7 @@ import { Notifications } from "./components/Notifications";
 import Approvals from "./pages/Approvals";
 import Assistant from "./pages/Assistant";
 import Audit from "./pages/Audit";
+import Data from "./pages/Data";
 import Models from "./pages/Models";
 import ModulePage from "./pages/ModulePage";
 import Overview from "./pages/Overview";
@@ -58,6 +59,7 @@ export default function App() {
           <div className="group">{i18n.language === "ar" ? "الحوكمة" : "Governance"}</div>
           <NavLink to="/approvals">{t("nav.approvals")}</NavLink>
           <NavLink to="/schedules">{t("nav.schedules")}</NavLink>
+          <NavLink to="/data">{t("nav.data")}</NavLink>
           <NavLink to="/assistant">{t("nav.assistant")}</NavLink>
           <NavLink to="/models">{t("nav.models")}</NavLink>
           <NavLink to="/audit">{t("nav.audit")}</NavLink>
@@ -95,13 +97,14 @@ export default function App() {
         ) : (
           <Routes>
             <Route path="/" element={<Overview />} />
-            <Route path="/liquidity" element={<ModulePage meta={meta} section="liquidity" modules={["M1.outage_reroute", "M1.system_heatmap", "M1.buffer", "M1.schedule"].filter(allowed)} />} />
+            <Route path="/liquidity" element={<ModulePage meta={meta} section="liquidity" modules={["M1.outage_reroute", "M1.system_heatmap", "M1.intraday_credit", "M1.buffer", "M1.schedule"].filter(allowed)} />} />
             <Route path="/credit" element={<ModulePage meta={meta} section="credit" modules={["M2.allocation"]} />} />
             <Route path="/aml" element={<ModulePage meta={meta} section="aml" modules={["M3.triage", "M3.quality_backtest"]} />} />
             <Route path="/supervision" element={<ModulePage meta={meta} section="supervision" modules={["M4.schedule"]} />} />
             <Route path="/studio" element={<Studio meta={meta} />} />
             <Route path="/approvals" element={<Approvals />} />
             <Route path="/schedules" element={<Schedules />} />
+            <Route path="/data" element={<Data />} />
             <Route path="/assistant" element={<Assistant />} />
             <Route path="/models" element={<Models />} />
             <Route path="/audit" element={<Audit />} />

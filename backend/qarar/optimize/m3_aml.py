@@ -100,11 +100,21 @@ def mandatory_shortfall(alerts: pd.DataFrame, analysts: pd.DataFrame, elig: dict
 
 
 def triage(alerts: pd.DataFrame, analysts: pd.DataFrame, *, horizon_h: float = 24.0, links: pd.DataFrame | None = None,
-           case_efficiency: float = 0.85, policy: SolverPolicy | None = None, seed: int = 0) -> dict[str, Any]:
+           case_efficiency: float = 0.85, policy: SolverPolicy | None = None, seed: int = 0,
+           split_mandatory_cases: bool = False, candidate_factor: float = 3.0) -> dict[str, Any]:
+    """Select and assign alerts (as linked cases). Mandatory coverage is a hard rule and grouping a convenience:
+    if grouping makes the plan infeasible, cases holding a mandatory alert are split and the model is re-solved."""
     policy = policy or SolverPolicy()
     al = alerts.set_index("alert_id")
     cap = dict(zip(analysts.analyst_id, analysts.capacity_hours))
     cases = build_cases(alerts, links, max_case_hours=max(cap.values()), efficiency=case_efficiency)
+    mand_ids = set(alerts.loc[alerts.mandatory_flag.astype(bool), "alert_id"])
+    relaxed: list[str] = []
+    if split_mandatory_cases:
+        for cid in [c for c, m in cases.items() if len(m) > 1 and mand_ids & set(m)]:
+            relaxed.append(cid)
+            for j in cases.pop(cid):
+                cases[j] = [j]
     elig = eligibility(alerts, analysts, cases)
     # A linked case that no single analyst can take (skills, languages, conflicts) is worked alert by alert, so
     # grouping can never make an alert, least of all a mandatory one, unworkable.
@@ -122,9 +132,21 @@ def triage(alerts: pd.DataFrame, analysts: pd.DataFrame, *, horizon_h: float = 2
     c_hours = {c: math.ceil(e * 10 - 1e-9) for c, e in c_effort.items()}
     c_value = {c: sum(value[j] for j in m) for c, m in cases.items()}
     c_mand = {c: any(bool(al.at[j, "mandatory_flag"]) for j in m) for c, m in cases.items()}
+    # Candidate pruning (large backlogs): keep every mandatory case, plus the optional cases with the best value per
+    # hour until they cover `candidate_factor` x the analysts' total hours. Analysts can work only a fraction of a big
+    # backlog, and cases far below that density cannot compete for the hours; the count pruned is reported.
+    total_cap = float(sum(cap.values()))
+    optional = sorted((c for c in cases if not c_mand[c]), key=lambda c: -c_value[c] / max(c_effort[c], 1e-9))
+    keep, acc = set(c for c in cases if c_mand[c]), sum(c_effort[c] for c in cases if c_mand[c])
+    for c in optional:
+        if acc > candidate_factor * total_cap:
+            break
+        keep.add(c)
+        acc += c_effort[c]
+    pruned = len(cases) - len(keep)
     model = cp_model.CpModel()
-    x = {(c, k): model.new_bool_var(f"x_{c}_{k}") for c in cases for k in elig[c]}
-    for c in cases:
+    x = {(c, k): model.new_bool_var(f"x_{c}_{k}") for c in cases if c in keep for k in elig[c]}
+    for c in (c for c in cases if c in keep):
         vars_c = [x[c, k] for k in elig[c]]
         if c_mand[c]:
             model.add(sum(vars_c) == 1) if vars_c else model.add_bool_or([])  # infeasible if nobody eligible
@@ -151,6 +173,14 @@ def triage(alerts: pd.DataFrame, analysts: pd.DataFrame, *, horizon_h: float = 2
         obj, bound = solver.objective_value / SCALE, solver.best_objective_bound / SCALE
         solve |= {"objective": round(obj, 4), "mip_gap": round(abs(bound - obj) / max(1e-9, abs(obj)), 6)}
     res: dict[str, Any] = {"solve": solve, "capacity": mandatory_shortfall(alerts, analysts, elig, cases)}
+    solve["candidates"], solve["pruned_cases"] = len(keep), pruned
+    if status == "infeasible" and not split_mandatory_cases and any(len(m) > 1 and mand_ids & set(m) for m in cases.values()):
+        remaining = SolverPolicy(max(5.0, policy.time_limit_s - dt), policy.mip_gap, policy.solver)
+        retry = triage(alerts, analysts, horizon_h=horizon_h, links=links, case_efficiency=case_efficiency, policy=remaining,
+                       seed=seed, split_mandatory_cases=True, candidate_factor=candidate_factor)
+        retry["solve"]["first_attempt"] = solve
+        return retry
+    res["grouping_relaxed_for_mandatory"] = relaxed
     if status not in ("optimal", "feasible"):
         res["escalation"] = {
             "reason": "Mandatory-review alerts exceed analyst capacity or lack an eligible analyst. "

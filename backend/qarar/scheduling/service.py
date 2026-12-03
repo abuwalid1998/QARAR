@@ -139,8 +139,44 @@ def fire(s: Session, sch: Schedule, *, manual_by: str | None = None) -> str:
     return run.id
 
 
+SYSTEM_JOBS = {"model_monitoring": "06:15", "audit_anchor": "23:55"}  # local time, once per day
+
+
+def system_jobs(now: datetime | None = None, *, force: str | None = None) -> dict[str, Any]:
+    """Run daily platform jobs that are due (or ``force`` one by name). Failures are audited, never raised."""
+    from ..audit import anchors
+    from ..core.db import SystemJob
+    from ..registry import monitoring
+
+    local = (now or utcnow()).astimezone(cal.tz())
+    day = local.date().isoformat()
+    done: dict[str, Any] = {}
+    for name, at in SYSTEM_JOBS.items():
+        if force and name != force:
+            continue
+        with session_scope() as s:
+            job = s.get(SystemJob, name) or SystemJob(name=name)
+            due = force == name or (job.last_run_day != day and local.strftime("%H:%M") >= at)
+            if not due:
+                continue
+            try:
+                if name == "model_monitoring":
+                    res = monitoring.run_cycle(s, actor="scheduler")
+                    summary: dict[str, Any] = {"models": {r["model"]: r["status"] for r in res}}
+                else:
+                    a = anchors.export(s, day=day)
+                    summary = {"events": a["events"], "head_hash": a["head_hash"]}
+            except Exception as e:  # noqa: BLE001
+                summary = {"error": str(e)[:300]}
+                audit.record(s, "scheduler", f"system_job.{name}.failed", "system_job", name, summary)
+            job.last_run_day, job.last_result = day, summary
+            s.merge(job)
+            done[name] = summary
+    return done
+
+
 def tick(now: datetime | None = None) -> list[str]:
-    """Fire every enabled schedule that is due. Returns the run IDs started."""
+    """Fire every enabled schedule that is due, then any daily system job. Returns the run IDs started."""
     from ..notify import service as notify
     from ..runs import service as runs
 
@@ -158,6 +194,7 @@ def tick(now: datetime | None = None) -> list[str]:
                               f"تعذر بدء التشغيل المجدول '{sch.name}'", link="/schedules")
     for rid in started:
         runs.dispatch(rid)
+    system_jobs(now)
     return started
 
 
