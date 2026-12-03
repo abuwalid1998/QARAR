@@ -40,10 +40,12 @@ class SolverPolicy:
 
     @classmethod
     def for_mode(cls, mode: str, time_limit_s: float | None = None, *, start: float | None = None,
-                 reserve_s: float = 10.0) -> SolverPolicy:
+                 reserve_s: float | None = None) -> SolverPolicy:
         """The run's time limit is a budget for the whole run (NFR-T-01/02): model building, solving and reporting.
-        ``start`` anchors the deadline; ``reserve_s`` is kept back for post-processing."""
+        ``start`` anchors the deadline; ``reserve_s`` (default 8% of the limit, at least 10 s) is kept back for
+        post-processing the results."""
         tl = time_limit_s or (900.0 if mode == "batch" else 60.0)
+        reserve_s = max(10.0, 0.08 * tl) if reserve_s is None else reserve_s
         gap = 0.001 if mode == "batch" else 0.01
         return cls(tl, gap, deadline=(start + tl - reserve_s) if start is not None else None)
 

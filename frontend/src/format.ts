@@ -74,7 +74,7 @@ export const STATUS_LABEL: Record<string, { en: string; ar: string }> = {
   production: { en: "Production", ar: "إنتاج" }, validated: { en: "Validated", ar: "معتمد" }, submitted: { en: "Submitted", ar: "مقدم" },
   development: { en: "Development", ar: "تطوير" }, suspended: { en: "Suspended", ar: "موقوف مؤقتًا" },
   accepted: { en: "Accepted", ar: "مقبول" }, quarantined: { en: "Quarantined", ar: "معزول" }, passed: { en: "Passed", ar: "ناجح" },
-  warning: { en: "Warning", ar: "تحذير" }, retired: { en: "Retired", ar: "متقاعد" },
+  warning: { en: "Warning", ar: "تحذير" }, timed_out: { en: "Timed out", ar: "انتهت المهلة" }, retired: { en: "Retired", ar: "متقاعد" },
   green: { en: "Within limits", ar: "ضمن الحدود" }, amber: { en: "Watch", ar: "مراقبة" }, red: { en: "Breach", ar: "تجاوز" },
 };
 

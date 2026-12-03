@@ -18,6 +18,7 @@ services:
     environment:
       QARAR_DATABASE_URL: postgresql+psycopg://qarar:qarar-dev-only@db:5432/qarar
       QARAR_EDITION: all                # regulator | bank | all (development build)
+      QARAR_SOLVER_MAX_MEMORY_MB: "4096"
       QARAR_AUTH_MODE: dev              # use oidc with Keycloak outside DEV
       QARAR_PSEUDONYM_KEY: change-me-in-vault
       # QARAR_LLM_BASE_URL: http://vllm:8000   # optional locally hosted LLM (OpenAI-compatible)

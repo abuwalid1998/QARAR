@@ -104,7 +104,7 @@ def test_triage_quality_backtest_beats_fifo_and_keeps_mandatory():
 def test_solver_policy_deadline_caps_remaining_time():
     import time as _t
     from qarar.optimize.common import SolverPolicy
-    p = SolverPolicy.for_mode("batch", 900, start=_t.perf_counter() - 880)  # 880 s already spent
+    p = SolverPolicy.for_mode("batch", 900, start=_t.perf_counter() - 880, reserve_s=10)  # 880 s already spent
     assert 9.0 <= p.remaining() <= 10.0  # 900 - 10 reserve - 880 = 10 s left
     assert SolverPolicy.for_mode("interactive").remaining() == 60.0  # no deadline -> plain time limit
     late = SolverPolicy.for_mode("interactive", 60, start=_t.perf_counter() - 600)

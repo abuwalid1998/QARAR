@@ -491,6 +491,13 @@ def _m3(c: Ctx, inp: dict[str, Any]) -> dict[str, Any]:
     r = m3.triage(al, an, horizon_h=float(c.params["horizon_hours"]), links=links, policy=c.policy, seed=c.seed % 1000)
     if "assignments" not in r:
         e = r["escalation"]
+        if e.get("timed_out"):
+            return {"status": "timed_out",
+                    "headline": {"en": "No AML plan was found within the time limit. This does not mean none exists; "
+                                       "run in batch mode or work the backlog in parts. No mandatory alert was dropped.",
+                                 "ar": "لم يُعثر على خطة ضمن المهلة الزمنية، وهذا لا يعني عدم وجودها؛ شغّل بالنمط الدفعي أو "
+                                       "قسّم المتأخرات. لم يتم إسقاط أي تنبيه إلزامي."},
+                    "kpis": [], "results": r, "binding_constraints": [], "invariants": _ok([])}
         if e["shortfall_hours"] > 0:
             hl = {"en": f"Escalation: mandatory alerts need {e['mandatory_hours']}h but only {e['capacity_hours']}h "
                         f"available (shortfall {e['shortfall_hours']}h). No mandatory alert was dropped.",

@@ -24,6 +24,8 @@ class Settings:
     interactive_mip_gap: float = 0.01
     batch_mip_gap: float = 0.001
     max_parallel_runs: int = field(default_factory=lambda: int(_env("MAX_PARALLEL_RUNS", "4")))
+    # CP-SAT stops at this memory and returns its best plan with the gap (NFR-T-02); size to the worker pod
+    solver_max_memory_mb: int = field(default_factory=lambda: int(_env("SOLVER_MAX_MEMORY_MB", "4096")))
     # Optional OpenAI-compatible endpoint of a *locally hosted* LLM (e.g. vLLM). Empty = deterministic
     # template engine, which never leaves the process (GOV-05).
     llm_base_url: str = field(default_factory=lambda: _env("LLM_BASE_URL", ""))

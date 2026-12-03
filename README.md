@@ -7,7 +7,7 @@
   <img alt="FastAPI" src="https://img.shields.io/badge/API-FastAPI%20%C2%B7%20OpenAPI%203.1-0F5257">
   <img alt="Solvers" src="https://img.shields.io/badge/solvers-HiGHS%20%C2%B7%20OR--Tools%20CP--SAT-D9A21B">
   <img alt="React" src="https://img.shields.io/badge/UI-React%2018%20%C2%B7%20Arabic%20%2F%20English%20RTL-0F5257?logo=react&logoColor=white">
-  <img alt="Tests" src="https://img.shields.io/badge/tests-96%20passing%20%C2%B7%2089%25%20coverage-2E7A4E">
+  <img alt="Tests" src="https://img.shields.io/badge/tests-97%20passing%20%C2%B7%2090%25%20coverage-2E7A4E">
   <img alt="Deployment" src="https://img.shields.io/badge/deploy-Helm%20%C2%B7%20on--prem%20%C2%B7%20air--gapped-15232D">
   <img alt="Identity" src="https://img.shields.io/badge/identity-OIDC%20%C2%B7%20PKCE%20%C2%B7%20MFA-15232D">
 </p>
@@ -273,11 +273,12 @@ $p^{*} = \min(\bar p,\; \Pi^{\top}p^{*} + e)$ and DebtRank. Macro shocks shift t
 
 Every module meets the spec on a 4 vCPU / 15 GB container, through the real orchestrator:
 
-* **Standard sizes:** P95 ≤ 60 s. The slowest is AML triage at 10,000 alerts and 50 analysts: 31 s, optimal within 1%.
-* **Large sizes:** ≤ 15 min. For example, 50,000 loan applications take 290 s, and 50,000 queued payments over 15-minute buckets take 179 s.
+* **Standard sizes:** P95 ≤ 60 s. The slowest is AML triage at 10,000 alerts and 50 analysts: 20 s, optimal within 1%.
+* **Large sizes:** ≤ 15 min. For example, 100,000 AML alerts take 842 s, with all 3,138 mandatory alerts covered, and 50,000 loan applications take 290 s.
 
-The benchmark also exposed two problems, now fixed. AML case grouping could make mandatory coverage infeasible
-at scale. The 100,000-alert model ran out of memory. Details and full tables are in
+The benchmark also exposed six problems, now fixed. Among them: AML case grouping could make mandatory coverage
+infeasible at scale, a model that ran out of time was reported as infeasible, and the 100,000-alert model ran out
+of memory. Details and full tables are in
 [`docs/performance.md`](docs/performance.md); run the benchmark with `python -m bench.bench_standard`.
 
 ## Governance in code
@@ -376,7 +377,7 @@ deploy/           Helm chart, Keycloak realm
 cd backend && pytest --cov=qarar
 ```
 
-**73 tests, 89% line coverage.** The NFR-T-15 target is ≥ 80%, and CI enforces it.
+**97 tests, 90% line coverage.** The NFR-T-15 target is ≥ 80%, and CI enforces it.
 
 | Level | What it proves |
 | --- | --- |

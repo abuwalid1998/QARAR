@@ -27,6 +27,7 @@ import networkx as nx
 import pandas as pd
 from ortools.sat.python import cp_model
 
+from ..core.config import get_settings
 from .common import SolverPolicy
 
 SCALE = 1000  # CP-SAT needs integer coefficients
@@ -76,15 +77,29 @@ def build_cases(alerts: pd.DataFrame, links: pd.DataFrame | None = None, max_cas
 
 
 def eligibility(alerts: pd.DataFrame, analysts: pd.DataFrame, cases: dict[str, list[str]] | None = None) -> dict[str, list[str]]:
-    al = alerts.set_index("alert_id")
-    cases = cases or {j: [j] for j in al.index}
+    """Analysts who may take each case: every skill and language it needs, no conflict with any of its customers.
+
+    Computed once per distinct (skills, languages) requirement and then filtered through a customer -> conflicted
+    analysts index, so 100,000 alerts x 300 analysts takes seconds rather than minutes.
+    """
+    skill = dict(zip(alerts.alert_id, alerts.skill))
+    lang = dict(zip(alerts.alert_id, alerts.language))
+    cust = dict(zip(alerts.alert_id, alerts.customer_id))
+    team = [(k.analyst_id, frozenset(k.skills), frozenset(k.languages)) for k in analysts.itertuples()]
+    conflicted: dict[str, set[str]] = {}
+    for k in analysts.itertuples():
+        for c in k.conflicts:
+            conflicted.setdefault(c, set()).add(k.analyst_id)
+    cases = cases or {j: [j] for j in alerts.alert_id}
+    memo: dict[tuple[frozenset, frozenset], list[str]] = {}
     elig: dict[str, list[str]] = {}
     for cid, members in cases.items():
-        skills = {al.at[j, "skill"] for j in members}
-        langs = {al.at[j, "language"] for j in members}
-        custs = {al.at[j, "customer_id"] for j in members}
-        elig[cid] = [k.analyst_id for k in analysts.itertuples()
-                     if skills <= set(k.skills) and langs <= set(k.languages) and not custs & set(k.conflicts)]
+        key = (frozenset(skill[j] for j in members), frozenset(lang[j] for j in members))
+        base = memo.get(key)
+        if base is None:
+            base = memo[key] = [a for a, sk, lg in team if key[0] <= sk and key[1] <= lg]
+        blocked = set().union(*(conflicted.get(cust[j], set()) for j in members)) if conflicted else set()
+        elig[cid] = [a for a in base if a not in blocked] if blocked else list(base)
     return elig
 
 
@@ -103,7 +118,7 @@ def mandatory_shortfall(alerts: pd.DataFrame, analysts: pd.DataFrame, elig: dict
 def triage(alerts: pd.DataFrame, analysts: pd.DataFrame, *, horizon_h: float = 24.0, links: pd.DataFrame | None = None,
            case_efficiency: float = 0.85, policy: SolverPolicy | None = None, seed: int = 0,
            split_mandatory_cases: bool = False, candidate_factor: float = 3.0,
-           max_analysts_per_case: int = 24) -> dict[str, Any]:
+           max_analysts_per_case: int = 24, warm_start: bool | None = None, target_variables: int = 100_000) -> dict[str, Any]:
     """Select and assign alerts (as linked cases). Mandatory coverage is a hard rule and grouping a convenience:
     if grouping makes the plan infeasible, cases holding a mandatory alert are split and the model is re-solved."""
     policy = policy or SolverPolicy()
@@ -158,10 +173,16 @@ def triage(alerts: pd.DataFrame, analysts: pd.DataFrame, *, horizon_h: float = 2
     pruned = len(cases) - len(keep)
     # Large teams: analysts with the same skills are interchangeable, so each case keeps a deterministic, evenly spread
     # subset of its eligible analysts. This bounds the model at cases x max_analysts_per_case variables.
+    # The cap also adapts so the model stays near ``target_variables`` (memory grows with model size; a 230k-variable
+    # model exhausted a 15 GB host), but never below 6 analysts per case.
+    cap_k = max_analysts_per_case
+    n_vars = sum(len(elig[c]) for c in keep)
+    if n_vars > target_variables:
+        cap_k = max(6, min(max_analysts_per_case, int(target_variables / max(1, len(keep)))))
     trimmed = 0
     for c in keep:
-        if len(elig[c]) > max_analysts_per_case:
-            elig[c] = sorted(elig[c], key=lambda k, c=c: zlib.crc32(f"{c}|{k}".encode()))[:max_analysts_per_case]
+        if len(elig[c]) > cap_k:
+            elig[c] = sorted(elig[c], key=lambda k, c=c: zlib.crc32(f"{c}|{k}".encode()))[:cap_k]
             trimmed += 1
     model = cp_model.CpModel()
     x = {(c, k): model.new_bool_var(f"x_{c}_{k}") for c in cases if c in keep for k in elig[c]}
@@ -176,8 +197,26 @@ def triage(alerts: pd.DataFrame, analysts: pd.DataFrame, *, horizon_h: float = 2
         if terms:
             model.add(sum(terms) <= int(round(H * 10)))
     model.maximize(sum(int(round(c_value[c] * SCALE)) * v for (c, _), v in x.items()))
+    # Warm start: a greedy plan (mandatory cases first, most constrained first; then optional cases by value per hour,
+    # each to the eligible analyst with the most hours left) gives CP-SAT a feasible point immediately on large backlogs.
+    left = {k: int(round(H * 10)) for k, H in cap.items()}
+    hint: dict[str, str] = {}
+    order = sorted((c for c in cases if c in keep and c_mand[c]), key=lambda c: (len(elig[c]), -c_hours[c]))
+    order += sorted((c for c in cases if c in keep and not c_mand[c]), key=lambda c: -c_value[c] / max(c_effort[c], 1e-9))
+    for c in order:
+        best = max((k for k in elig[c] if left[k] >= c_hours[c]), key=lambda k: left[k], default=None)
+        if best is not None:
+            hint[c] = best
+            left[best] -= c_hours[c]
+    # Measured: on mid-size models the hint slows CP-SAT down (about 2x at 27k variables), so by default it is used only
+    # on very large models, where finding a first feasible plan is the bottleneck.
+    use_hint = warm_start if warm_start is not None else len(x) > 50_000
+    if use_hint:
+        for (c, k), v in x.items():
+            model.add_hint(v, 1 if hint.get(c) == k else 0)
     solver = cp_model.CpSolver()
     solver.parameters.max_time_in_seconds = policy.remaining()
+    solver.parameters.max_memory_in_mb = get_settings().solver_max_memory_mb
     solver.parameters.relative_gap_limit = policy.mip_gap
     solver.parameters.num_workers = 4 if len(x) <= 300_000 else 2  # each worker holds a model copy
     solver.parameters.interleave_search = True  # deterministic multi-worker search (NFR-T-10)
@@ -185,21 +224,30 @@ def triage(alerts: pd.DataFrame, analysts: pd.DataFrame, *, horizon_h: float = 2
     t0 = time.perf_counter()
     st = solver.solve(model)
     dt = time.perf_counter() - t0
+    # UNKNOWN means the time ran out before any plan was found: that is not proof that none exists.
     status = {cp_model.OPTIMAL: "optimal", cp_model.FEASIBLE: "feasible", cp_model.INFEASIBLE: "infeasible",
-              cp_model.MODEL_INVALID: "error", cp_model.UNKNOWN: "error"}[st]
-    solve = {"status": status, "solver": "or-tools cp-sat", "solve_time_s": round(dt, 4)}
+              cp_model.MODEL_INVALID: "error", cp_model.UNKNOWN: "timed_out"}[st]
+    solve = {"status": status, "solver": "or-tools cp-sat", "solve_time_s": round(dt, 4),
+             "warm_start": use_hint, "greedy_hint_cases": len(hint) if use_hint else 0}
     if status in ("optimal", "feasible"):
         obj, bound = solver.objective_value / SCALE, solver.best_objective_bound / SCALE
         solve |= {"objective": round(obj, 4), "mip_gap": round(abs(bound - obj) / max(1e-9, abs(obj)), 6)}
     res: dict[str, Any] = {"solve": solve, "capacity": mandatory_shortfall(alerts, analysts, elig, cases)}
     solve["candidates"], solve["pruned_cases"], solve["variables"], solve["analyst_sets_trimmed"] = len(keep), pruned, len(x), trimmed
+    solve["analysts_per_case_cap"] = cap_k
     if status == "infeasible" and not split_mandatory_cases and any(len(m) > 1 and mand_ids & set(m) for m in cases.values()):
         remaining = SolverPolicy(max(5.0, policy.time_limit_s - dt), policy.mip_gap, policy.solver, deadline=policy.deadline)
         retry = triage(alerts, analysts, horizon_h=horizon_h, links=links, case_efficiency=case_efficiency, policy=remaining,
-                       seed=seed, split_mandatory_cases=True, candidate_factor=candidate_factor)
+                       seed=seed, split_mandatory_cases=True, candidate_factor=candidate_factor,
+                       max_analysts_per_case=max_analysts_per_case, warm_start=warm_start, target_variables=target_variables)
         retry["solve"]["first_attempt"] = solve
         return retry
     res["grouping_relaxed_for_mandatory"] = relaxed
+    if status == "timed_out":
+        res["escalation"] = {"reason": "No plan was found within the time limit. This is not proof that none exists: "
+                                       "run in batch mode or reduce the backlog. No mandatory alert has been dropped.",
+                             "timed_out": True, **res["capacity"]}
+        return res
     if status not in ("optimal", "feasible"):
         res["escalation"] = {
             "reason": "Mandatory-review alerts exceed analyst capacity or lack an eligible analyst. "

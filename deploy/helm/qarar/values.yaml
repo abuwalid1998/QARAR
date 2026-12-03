@@ -12,6 +12,7 @@ api:
     requests: { cpu: "2", memory: 4Gi }
     limits: { cpu: "8", memory: 16Gi }
   maxParallelRuns: 4          # per pod; solver workers scale out by adding pods (NFR-T-06)
+  solverMaxMemoryMb: 8192     # CP-SAT stops here and returns its best plan with the gap; keep below the pod limit
 scheduler:
   enabled: true               # exactly one pod runs schedules and the SMTP sender
   resources:

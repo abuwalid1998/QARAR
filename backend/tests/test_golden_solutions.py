@@ -245,3 +245,17 @@ def test_capacity_precheck_escalates_without_solving():
                        "capacity_hours": [2.0], "conflicts": [[]]})
     r = m3.triage(_alerts(mandatory=(True, True, True)), an)  # 6 h of mandatory work, 2 h of capacity
     assert r["solve"]["solver"] == "capacity pre-check" and r["escalation"]["shortfall_hours"] == pytest.approx(4.0)
+
+
+def test_short_budget_never_reports_false_infeasibility():
+    """A solver that runs out of time without a plan must say so, not claim the problem is infeasible."""
+    from qarar.data import synthetic as sy
+    from qarar.forecast import aml as fa
+    from qarar.optimize.common import SolverPolicy
+    al = fa.score(sy.aml_alerts(600, seed=3))
+    r = m3.triage(al, sy.analysts(10), links=sy.transaction_links(al, seed=3), policy=SolverPolicy(0.001, 0.01), warm_start=True)
+    assert r["solve"]["status"] in ("feasible", "optimal", "timed_out")
+    if r["solve"]["status"] == "timed_out":
+        assert r["escalation"]["timed_out"]
+    else:
+        assert m3.check_invariants(r, al, sy.analysts(10)) == []

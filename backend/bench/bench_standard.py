@@ -95,11 +95,13 @@ def main() -> None:
             last = run_case(module, params, scn, a.mode)
             times.append(last["wall_s"])
         p95 = sorted(times)[max(0, int(round(0.95 * len(times))) - 1)]
-        row = {**last, "size": size, "runs": len(times), "median_s": statistics.median(times), "p95_s": p95,
+        import resource
+        peak = round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024 / 1024, 2)
+        row = {**last, "size": size, "runs": len(times), "median_s": statistics.median(times), "p95_s": p95, "peak_rss_gb": peak,
                "meets_target": p95 <= limit and last["status"] in ("succeeded", "infeasible")}
         out.append(row)
         print(f"{module:22s} {size:45s} median {row['median_s']:7.2f}s  p95 {p95:7.2f}s  {last['status']:10s} "
-              f"gap={last['mip_gap']}  inv={last['invariants_passed']}  {'OK' if row['meets_target'] else 'FAIL'}", flush=True)
+              f"gap={last['mip_gap']}  inv={last['invariants_passed']}  rss<={peak}GB  {'OK' if row['meets_target'] else 'FAIL'}", flush=True)
     if a.json:
         Path(a.json).write_text(json.dumps(out, indent=2))
 

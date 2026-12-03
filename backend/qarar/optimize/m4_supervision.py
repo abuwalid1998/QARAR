@@ -24,6 +24,7 @@ from typing import Any
 import pandas as pd
 from ortools.sat.python import cp_model
 
+from ..core.config import get_settings
 from .common import SolverPolicy
 
 SCALE = 100
@@ -93,6 +94,7 @@ def plan(insts: pd.DataFrame, teams: pd.DataFrame, *, discount: float = 0.04, mu
     model.maximize(sum(obj))
     solver = cp_model.CpSolver()
     solver.parameters.max_time_in_seconds = policy.remaining()
+    solver.parameters.max_memory_in_mb = get_settings().solver_max_memory_mb
     solver.parameters.relative_gap_limit = policy.mip_gap
     solver.parameters.num_workers = 4
     solver.parameters.interleave_search = True  # deterministic multi-worker search (NFR-T-10)

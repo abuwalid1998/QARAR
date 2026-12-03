@@ -86,7 +86,7 @@ simplification, **Planned** = not yet started. Must (M) requirements come first 
 | B8 ModelOps | Done | Daily monitoring with stored history, validator alerts, auto-demotion to the last validated version; modules run the registry's production model. |
 | GOV-06 anchors | Done | Signed daily head-hash anchors on WORM storage (read-only files or S3 Object Lock); verification detects consistent chain rewrites. |
 | NFR-T-11 | Done | `/audit/lineage/{rec}` in one call. |
-| NFR-T-15 | Done | 89% line coverage (73 tests); golden-solution tests per formulation. |
+| NFR-T-15 | Done | 90% line coverage (97 tests); golden-solution tests per formulation. |
 | Editions (§4) | Done | `QARAR_EDITION`: regulator (no M2), bank (no M4, no system heat map), all (development). |
 | B9 deployment | Partial | Dockerfile, Compose, Helm chart (non-root, read-only, default-deny NetworkPolicy). Argo CD app and offline bundle planned. |
 | B7 supply chain | Partial | CycloneDX SBOMs and a Trivy gate in CI. Image signing (cosign) needs a registry and is planned. |
